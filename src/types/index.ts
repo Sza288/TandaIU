@@ -53,6 +53,26 @@ export type Attendance = {
 
 export type Role = 'asisten' | 'praktikan';
 
+export type FineSummary = {
+  fineId: string;
+  sessionId: string;
+  praktikanId: string;
+  praktikanName: string;
+  amount: number; // integer Rupiah
+  currency: 'IDR';
+  status: 'unpaid' | 'pending' | 'paid' | 'failed' | 'cancelled';
+  createdAt: string;
+};
+
+export type PaymentSummary = {
+  paymentId: string;
+  fineId: string;
+  amount: number; // integer Rupiah
+  currency: 'IDR';
+  status: 'pending' | 'success' | 'failed' | 'expired' | 'cancelled';
+  createdAt: string;
+};
+
 export type MutationResult = {
   ok: boolean;
   reason?: string;
