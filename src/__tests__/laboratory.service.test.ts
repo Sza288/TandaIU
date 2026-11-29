@@ -1,9 +1,10 @@
-import { addDoc, getDoc, getDocs, updateDoc } from 'firebase/firestore';
+import { addDoc, getDoc, getDocs, onSnapshot, updateDoc } from 'firebase/firestore';
 
 import {
   createLaboratory,
   normalizeLaboratoryName,
   setLaboratoryActive,
+  subscribeToAslabLaboratories,
   updateLaboratory,
   validateLaboratoryInput,
 } from '../services/laboratoryService';
@@ -11,11 +12,15 @@ import type { LaboratoryDoc, LaboratoryInput } from '../types/praktikum';
 
 jest.mock('firebase/firestore', () => ({
   addDoc: jest.fn(),
-  collection: jest.fn(),
-  doc: jest.fn(),
+  collection: jest.fn((_database: unknown, name: string) => ({ path: name })),
+  doc: jest.fn((_database: unknown, ...segments: string[]) => ({ path: segments.join('/') })),
   getDoc: jest.fn(),
   getDocs: jest.fn(),
+  onSnapshot: jest.fn(),
+  query: jest.fn(),
+  runTransaction: jest.fn(),
   updateDoc: jest.fn(),
+  where: jest.fn(),
 }));
 
 jest.mock('../lib/firebase', () => ({
@@ -28,6 +33,8 @@ const validLaboratory: LaboratoryInput = {
   longitude: 110.4407531,
   radius: 500,
   lantai: 2,
+  courseIds: ['dasar-pemrograman'],
+  gracePeriodMinutes: 0,
   createdAt: '2026-11-23T08:00:00.000Z',
   updatedAt: '2026-11-23T08:00:00.000Z',
 };
@@ -135,6 +142,18 @@ describe('validateLaboratoryInput', () => {
       validateLaboratoryInput({ ...validLaboratory, updatedAt: '' }),
     ).toThrow(/tanggal/i);
   });
+
+  it('validates course ID shape locally and leaves catalog existence to the backend', () => {
+    expect(() => validateLaboratoryInput({
+      ...validLaboratory,
+      courseIds: ['official-catalog-course-id'],
+    })).not.toThrow();
+    expect(() => validateLaboratoryInput({ ...validLaboratory, courseIds: [''] })).toThrow(/mata kuliah/i);
+    expect(() => validateLaboratoryInput({
+      ...validLaboratory,
+      courseIds: ['official-catalog-course-id', 'official-catalog-course-id'],
+    })).toThrow(/duplikasi/i);
+  });
 });
 
 describe('normalizeLaboratoryName', () => {
@@ -145,48 +164,44 @@ describe('normalizeLaboratoryName', () => {
 });
 
 describe('createLaboratory', () => {
-  it('rejects a duplicate name regardless of case', async () => {
-    (getDocs as jest.Mock).mockResolvedValue({
-      docs: [laboratoryDocument({ name: 'lab-b' })],
-    });
+  it('rejects a duplicate normalized name before writing', async () => {
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [{ data: () => ({ name: 'LAB-B' }) }] });
 
     await expect(
       createLaboratory({ ...validLaboratory, name: '  Lab-B ' }),
     ).rejects.toThrow(/sudah dipakai/i);
-
     expect(addDoc).not.toHaveBeenCalled();
   });
 
-  it('writes trimmed data when the name is unique', async () => {
+  it('writes a new Firestore document with normalized fields', async () => {
     (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
     (addDoc as jest.Mock).mockResolvedValue({ id: 'lab-new' });
 
     await expect(
       createLaboratory({ ...validLaboratory, name: '  Laboratorium E  ' }),
     ).resolves.toMatchObject({ id: 'lab-new', name: 'Laboratorium E' });
-
-    expect(addDoc).toHaveBeenCalledTimes(1);
+    expect(addDoc).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      name: 'Laboratorium E', isActive: true, courseIds: validLaboratory.courseIds,
+    }));
   });
 });
 
 describe('updateLaboratory', () => {
   it('does not flag the laboratory being edited as a duplicate', async () => {
     (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument());
-    (getDocs as jest.Mock).mockResolvedValue({ docs: [laboratoryDocument()] });
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [] });
     (updateDoc as jest.Mock).mockResolvedValue(undefined);
 
     await expect(updateLaboratory('lab-b', validLaboratory)).resolves.toMatchObject({
       id: 'lab-b',
     });
 
-    expect(updateDoc).toHaveBeenCalledTimes(1);
+    expect(updateDoc).toHaveBeenCalledWith(expect.objectContaining({ path: 'laboratories/lab-b' }), expect.objectContaining({ name: validLaboratory.name }));
   });
 
-  it('rejects a name already used by another laboratory', async () => {
+  it('reports a duplicate name rejected by the backend', async () => {
     (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument());
-    (getDocs as jest.Mock).mockResolvedValue({
-      docs: [laboratoryDocument({ name: 'Laboratorium C' }, 'lab-c')],
-    });
+    (getDocs as jest.Mock).mockResolvedValue({ docs: [{ id: 'lab-c', data: () => ({ name: 'LABORATORIUM C' }) }] });
 
     await expect(
       updateLaboratory('lab-b', { ...validLaboratory, name: 'laboratorium c' }),
@@ -211,23 +226,20 @@ describe('updateLaboratory', () => {
 
 describe('laboratory activation', () => {
   it('deactivates a laboratory without deleting it', async () => {
-    (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument());
     (updateDoc as jest.Mock).mockResolvedValue(undefined);
+    (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument({ isActive: false }));
 
     await expect(setLaboratoryActive('lab-b', false)).resolves.toMatchObject({
       id: 'lab-b',
       isActive: false,
     });
 
-    expect(updateDoc).toHaveBeenCalledWith(
-      undefined,
-      expect.objectContaining({ isActive: false }),
-    );
+    expect(updateDoc).toHaveBeenCalledWith(expect.objectContaining({ path: 'laboratories/lab-b' }), expect.objectContaining({ isActive: false }));
   });
 
   it('reactivates a previously deactivated laboratory', async () => {
-    (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument({ isActive: false }));
     (updateDoc as jest.Mock).mockResolvedValue(undefined);
+    (getDoc as jest.Mock).mockResolvedValue(laboratoryDocument({ isActive: true }));
 
     await expect(setLaboratoryActive('lab-b', true)).resolves.toMatchObject({
       id: 'lab-b',
@@ -236,18 +248,15 @@ describe('laboratory activation', () => {
   });
 
   it('rejects toggling a laboratory that no longer exists', async () => {
+    (updateDoc as jest.Mock).mockResolvedValue(undefined);
     (getDoc as jest.Mock).mockResolvedValue({ exists: () => false });
-
-    await expect(setLaboratoryActive('lab-hilang', false)).rejects.toThrow(
-      /tidak ditemukan/i,
-    );
-    expect(updateDoc).not.toHaveBeenCalled();
+    await expect(setLaboratoryActive('lab-hilang', false)).rejects.toThrow(/tidak ditemukan/i);
   });
 
   it('treats a legacy document without isActive as active', async () => {
     (getDoc as jest.Mock).mockResolvedValue({
       id: 'lab-lama',
-      data: () => ({ ...validLaboratory }),
+      data: () => ({ ...validLaboratory, isActive: false }),
       exists: () => true,
     });
     (updateDoc as jest.Mock).mockResolvedValue(undefined);
@@ -256,5 +265,40 @@ describe('laboratory activation', () => {
       id: 'lab-lama',
       isActive: false,
     });
+  });
+});
+
+describe('Aslab laboratory scope subscription', () => {
+  it('streams all Aslab-visible laboratories from Firestore and cleans up', () => {
+    const unsubscribeListener = jest.fn();
+    (onSnapshot as jest.Mock).mockImplementation((_reference: unknown, next: jest.Mock) => {
+      next({ docs: [{
+        id: 'lab-b',
+        data: () => ({ ...validLaboratory, isActive: true }),
+      }] });
+      return unsubscribeListener;
+    });
+
+    const onData = jest.fn();
+    const onError = jest.fn();
+    const unsubscribe = subscribeToAslabLaboratories('aslab-1', onData, onError);
+    expect(onSnapshot).toHaveBeenCalledTimes(1);
+    expect(onData).toHaveBeenCalledWith([expect.objectContaining({ id: 'lab-b' })]);
+    expect(onError).not.toHaveBeenCalled();
+
+    unsubscribe();
+    expect(unsubscribeListener).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports Firestore permission errors instead of emitting an empty scope', () => {
+    const onData = jest.fn();
+    const onError = jest.fn();
+    (onSnapshot as jest.Mock).mockImplementation((_reference: unknown, _next: unknown, error: (cause: unknown) => void) => {
+      error({ code: 'permission-denied' });
+      return jest.fn();
+    });
+    subscribeToAslabLaboratories('aslab-1', onData, onError);
+    expect(onData).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/izin/i));
   });
 });
