@@ -51,7 +51,7 @@ export type Attendance = {
   cancelReason?: string;
 };
 
-export type Role = 'asisten' | 'praktikan';
+export type Role = 'aslab' | 'asprak' | 'asisten' | 'praktikan';
 
 export type FineSummary = {
   fineId: string;

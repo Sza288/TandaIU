@@ -2,6 +2,7 @@ import {
   getAuthNavigationTarget,
   getDashboardPath,
   getGuardDecision,
+  toUserRole,
   type AuthSessionState,
 } from '../features/auth/authTypes';
 
@@ -111,6 +112,14 @@ describe('protected route access decisions', () => {
   it('maps each verified role to its existing dashboard route', () => {
     expect(getDashboardPath('praktikan')).toBe('/praktikan');
     expect(getDashboardPath('asisten')).toBe('/assistant');
+    expect(getDashboardPath('asprak')).toBe('/assistant');
+    expect(getDashboardPath('aslab')).toBe('/aslab');
+  });
+
+  it('does not promote legacy assistant roles to Aslab', () => {
+    expect(toUserRole('aslab')).toBe('aslab');
+    expect(toUserRole('asisten')).toBe('asisten');
+    expect(toUserRole('assistant')).toBe('asisten');
   });
 
   it('keeps the guard loading until the auth check finishes', () => {

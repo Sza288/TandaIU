@@ -134,12 +134,34 @@ describe('createSession lecturer validation', () => {
   });
 
   it('writes once for a valid session input', async () => {
-    const sessionInput = { ...validSession, laboratoryId: 'lab-1' };
-    (getDoc as jest.Mock).mockResolvedValue({
-      id: validSession.laboratoryId,
+    const sessionInput = { ...validSession, laboratoryId: 'lab-1', scheduleId: 'sch-1' };
+    const labDoc = {
+      id: 'lab-1',
       exists: () => true,
-      data: () => ({ name: 'Lab B' }),
-    });
+      data: () => ({
+        name: 'Lab 1',
+        isActive: true,
+        courseIds: [validSession.courseId],
+      }),
+    };
+    const scheduleData = {
+      classId: validSession.classId,
+      courseId: validSession.courseId,
+      dayOfWeek: 2,
+      startTime: '08:00',
+      endTime: '10:00',
+      laboratoryId: 'lab-1',
+      semesterParity: 'ganjil',
+      assistantUid: 'assistant-1',
+    };
+    (getDoc as jest.Mock)
+      .mockResolvedValueOnce(labDoc)
+      .mockResolvedValueOnce(labDoc)
+      .mockResolvedValueOnce({
+        id: 'sch-1',
+        exists: () => true,
+        data: () => scheduleData,
+      });
     (getDocs as jest.Mock)
       .mockResolvedValueOnce({
         docs: [
@@ -156,6 +178,14 @@ describe('createSession lecturer validation', () => {
           },
         ],
       })
+      .mockResolvedValueOnce({
+        docs: [
+          {
+            id: 'sch-1',
+            data: () => scheduleData,
+          },
+        ],
+      })
       .mockResolvedValue({ docs: [] });
     (addDoc as jest.Mock).mockResolvedValue({ id: 's1' });
 
@@ -164,6 +194,7 @@ describe('createSession lecturer validation', () => {
     expect(addDoc).toHaveBeenCalledTimes(1);
     const writtenSession = (addDoc as jest.Mock).mock.calls[0][1];
     expect(writtenSession.laboratoryId).toBe('lab-1');
+    expect(writtenSession.scheduleId).toBe('sch-1');
     expect(writtenSession.startsAt).toBeInstanceOf(Date);
     expect(writtenSession.endsAt).toBeInstanceOf(Date);
     expect(writtenSession.startsAt.getTime()).toBe(Date.parse(validSession.startsAt));
@@ -198,6 +229,8 @@ describe('laboratory reader', () => {
       radius: 50,
       lantai: 2,
       isActive: true,
+      courseIds: [],
+      gracePeriodMinutes: 0,
       createdAt: createdAt.toISOString(),
       updatedAt: updatedAt.toISOString(),
     }]);

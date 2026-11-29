@@ -31,5 +31,6 @@ module.exports = ({ config }) => ({
         androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
       },
     ],
+    'expo-sharing',
   ],
 });

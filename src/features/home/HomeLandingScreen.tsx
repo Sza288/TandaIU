@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { getDashboardPath } from '../auth/authTypes';
 import { useAuthSession } from '../auth/AuthSessionContext';
 
@@ -9,7 +9,7 @@ export default function HomeLandingScreen() {
   useEffect(() => {
     if (!session || session.status === 'loading') return;
     if (session.status === 'authenticated') {
-      router.replace(getDashboardPath(session.profile.role));
+      router.replace(getDashboardPath(session.profile.role) as Href);
       return;
     }
     router.replace('/');

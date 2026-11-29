@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,8 +23,10 @@ import {
 } from '../../services/enrollmentService';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { getCourseById } from '../../utils/academic';
+import { goBackOr } from '../crud/crud.utils';
 
 export default function EnrollmentManagementScreen() {
+  const router = useRouter();
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const parity = profile?.role === 'asisten' ? profile.assistantSemesterParity : undefined;
@@ -149,7 +151,7 @@ export default function EnrollmentManagementScreen() {
       <ScreenHeader
         eyebrow="Peran Asisten"
         title="Enrollment Mahasiswa"
-        onBack={() => router.back()}
+        onBack={() => goBackOr(router, '/assistant/manage')}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.assignment}>
