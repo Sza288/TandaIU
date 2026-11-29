@@ -1,4 +1,3 @@
-import { Comfortaa_700Bold } from '@expo-google-fonts/comfortaa/700Bold';
 import { NunitoSans_400Regular } from '@expo-google-fonts/nunito-sans/400Regular';
 import { NunitoSans_600SemiBold } from '@expo-google-fonts/nunito-sans/600SemiBold';
 import { NunitoSans_700Bold } from '@expo-google-fonts/nunito-sans/700Bold';
@@ -25,7 +24,6 @@ function NotificationNavigation(): null {
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    Comfortaa_700Bold,
     NunitoSans_400Regular,
     NunitoSans_600SemiBold,
     NunitoSans_700Bold,
@@ -57,6 +55,7 @@ export default function RootLayout() {
             <Stack.Screen name="home" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ title: 'Profil', headerShown: false }} />
             <Stack.Screen name="assistant" options={{ title: 'Asisten', headerShown: false }} />
+            <Stack.Screen name="aslab" options={{ title: 'Aslab', headerShown: false }} />
             <Stack.Screen name="praktikan" options={{ title: 'Praktikan', headerShown: false }} />
             <Stack.Screen name="maps" options={{ title: 'Maps Laboratorium', headerShown: false }} />
             <Stack.Screen name="schedule" options={{ title: 'Jadwal', headerShown: false }} />

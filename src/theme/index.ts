@@ -1,5 +1,5 @@
 export const fonts = {
-  brand: 'Comfortaa_700Bold',
+  brand: 'NunitoSans_700Bold',
   heading: 'NunitoSans_800ExtraBold',
   bold: 'NunitoSans_700Bold',
   semiBold: 'NunitoSans_600SemiBold',

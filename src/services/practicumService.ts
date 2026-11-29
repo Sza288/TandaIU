@@ -152,18 +152,19 @@ export function validateSessionInput(input: SessionInput): void {
   }
 }
 
-async function resolveLaboratory(
-  laboratoryId?: string,
-): Promise<string | null> {
-  if (!laboratoryId) return null;
-  requireNonEmpty(laboratoryId, "Laboratorium");
-  const snapshot = await getDoc(
-    doc(db, COLLECTIONS.laboratories, laboratoryId),
-  );
-  if (!snapshot.exists()) {
-    throw new Error("Laboratorium tidak ditemukan.");
+async function resolveLaboratoryForCourse(
+  laboratoryId: string,
+  courseId: string,
+): Promise<string> {
+  const laboratory = await getLaboratoryById(laboratoryId);
+  if (!laboratory) throw new Error('Laboratorium tidak ditemukan.');
+  if (!laboratory.isActive) {
+    throw new Error('Laboratorium nonaktif tidak dapat digunakan untuk aktivitas baru.');
   }
-  return laboratoryId;
+  if (!laboratory.courseIds.includes(courseId)) {
+    throw new Error('Laboratorium belum terhubung ke mata kuliah kelas ini.');
+  }
+  return laboratory.id;
 }
 
 function scheduleMatchFromStart(startsAt: string): {
@@ -184,18 +185,34 @@ function scheduleMatchFromStart(startsAt: string): {
 async function resolveScheduleIdForSession(
   input: SessionInput,
   classDoc: ClassDoc,
-): Promise<string | undefined> {
-  if (input.scheduleId) return input.scheduleId;
-
+): Promise<string> {
   const match = scheduleMatchFromStart(input.startsAt);
-  if (!match) return undefined;
+  if (!match) throw new Error('Jadwal sesi tidak dapat ditentukan dari waktu mulai.');
 
   const schedules = await getAllSchedules();
-  return schedules.find((schedule) =>
+  const candidates = schedules.filter((schedule) =>
     schedule.classId === classDoc.id
     && schedule.semesterParity === classDoc.semesterParity
     && schedule.dayOfWeek === match.dayOfWeek
-    && schedule.startTime === match.startTime)?.id;
+    && schedule.startTime === match.startTime);
+  const selected = input.scheduleId
+    ? candidates.find((schedule) => schedule.id === input.scheduleId)
+    : candidates.length === 1
+      ? candidates[0]
+      : undefined;
+  if (!selected) {
+    throw new Error(candidates.length > 1
+      ? 'Beberapa jadwal cocok. Pilih scheduleId yang tepat.'
+      : 'Sesi baru harus terhubung ke jadwal praktikum yang valid.');
+  }
+  if (selected.courseId !== classDoc.courseId) {
+    throw new Error('Mata kuliah jadwal tidak sesuai dengan kelas sesi.');
+  }
+  await resolveLaboratoryForCourse(selected.laboratoryId ?? '', classDoc.courseId);
+  if (input.laboratoryId && input.laboratoryId !== selected.laboratoryId) {
+    throw new Error('Laboratorium sesi harus mengikuti laboratorium pada jadwal.');
+  }
+  return selected.id;
 }
 
 function resolveLecturer(lecturerId: LecturerId, lecturer: string): string {
@@ -405,10 +422,7 @@ export async function createSchedule(
         "Pilih kelas yang berada di bawah tanggung jawab akun ini.",
       );
     }
-    const laboratoryId = await resolveLaboratory(input.laboratoryId);
-    if (!laboratoryId) {
-      throw new Error('Laboratorium tidak ditemukan.');
-    }
+    const laboratoryId = await resolveLaboratoryForCourse(input.laboratoryId, classDoc.courseId);
     const payload: ScheduleInput = {
       ...input,
       laboratoryId,
@@ -440,10 +454,7 @@ export async function updateSchedule(
         "Pilih kelas yang berada di bawah tanggung jawab akun ini.",
       );
     }
-    const laboratoryId = await resolveLaboratory(input.laboratoryId);
-    if (!laboratoryId) {
-      throw new Error('Laboratorium tidak ditemukan.');
-    }
+    const laboratoryId = await resolveLaboratoryForCourse(input.laboratoryId, classDoc.courseId);
     const payload: ScheduleInput = {
       ...input,
       laboratoryId,
@@ -632,9 +643,9 @@ export async function generateSessionsFromSchedule(
 
   const lecturer = resolveLecturer(input.lecturerId, input.lecturer);
   const laboratoryId = await withStage('Gagal memuat laboratorium', () =>
-    resolveLaboratory(input.laboratoryId));
-  if (!laboratoryId) {
-    throw new Error("Laboratorium tidak ditemukan.");
+    resolveLaboratoryForCourse(input.laboratoryId, schedule.courseId));
+  if (laboratoryId !== schedule.laboratoryId) {
+    throw new Error('Sesi harus menggunakan laboratorium yang ditetapkan pada jadwal.');
   }
 
   const existing = await withStage('Gagal memuat sesi', () =>
@@ -755,8 +766,15 @@ export async function createSession(input: SessionInput): Promise<SessionDoc> {
   if (!input.laboratoryId) {
     throw new Error("Laboratorium wajib dipilih.");
   }
-  const laboratoryId = await resolveLaboratory(input.laboratoryId);
   const scheduleId = await resolveScheduleIdForSession(input, classDoc);
+  const laboratoryId = await resolveLaboratoryForCourse(
+    input.laboratoryId ?? '',
+    classDoc.courseId,
+  );
+  const schedule = await getScheduleById(scheduleId);
+  if (!schedule || schedule.laboratoryId !== laboratoryId) {
+    throw new Error('Sesi baru harus menggunakan laboratorium dari jadwal yang dipilih.');
+  }
   const payload: Omit<SessionDoc, 'id'> = {
     classId: classDoc.id,
     courseId: classDoc.courseId,
@@ -784,21 +802,6 @@ export async function createSession(input: SessionInput): Promise<SessionDoc> {
   });
 }
 
-/**
- * Jadwal yang sudah dihapus tidak bisa dibaca lagi (rules menolak `get` untuk
- * dokumen yang tidak ada), jadi kegagalan baca diperlakukan sebagai referensi
- * yang sudah tidak valid.
- */
-async function sessionScheduleStillExists(scheduleId?: string): Promise<boolean> {
-  if (!scheduleId) return false;
-  try {
-    const snapshot = await getDoc(doc(db, COLLECTIONS.schedules, scheduleId));
-    return snapshot.exists();
-  } catch {
-    return false;
-  }
-}
-
 export async function updateSession(
   id: string,
   input: SessionInput,
@@ -823,17 +826,21 @@ export async function updateSession(
   ) {
     throw new Error("Semester kelas belum dikonfigurasi.");
   }
-  const laboratoryId = await resolveLaboratory(input.laboratoryId);
+  const scheduleId = await resolveScheduleIdForSession(input, classDoc);
+  const laboratoryId = await resolveLaboratoryForCourse(
+    input.laboratoryId ?? current.laboratoryId ?? '',
+    classDoc.courseId,
+  );
   const currentLaboratoryExists = current.laboratoryId
     ? Boolean(await getLaboratoryById(current.laboratoryId))
     : false;
   const keptLaboratoryId =
     laboratoryId ?? (currentLaboratoryExists ? current.laboratoryId : undefined);
-  const keptScheduleId =
-    (await resolveScheduleIdForSession(input, classDoc))
-    ?? ((await sessionScheduleStillExists(current.scheduleId))
-      ? current.scheduleId
-      : undefined);
+  const selectedSchedule = await getScheduleById(scheduleId);
+  if (!selectedSchedule || selectedSchedule.laboratoryId !== laboratoryId) {
+    throw new Error('Sesi harus menggunakan laboratorium dari jadwal yang dipilih.');
+  }
+  const keptScheduleId = scheduleId;
 
   const payload: Omit<SessionDoc, "id"> = {
     classId: classDoc.id,
@@ -942,6 +949,19 @@ function mapLaboratory(
   const { latitude, longitude, radius } = data;
   const createdAt = firestoreDateToIso(data.createdAt);
   const updatedAt = firestoreDateToIso(data.updatedAt);
+  const courseIds = data.courseIds === undefined
+    ? []
+    : Array.isArray(data.courseIds) && data.courseIds.every((courseId) => typeof courseId === 'string')
+      ? data.courseIds
+      : null;
+  const rawGracePeriodMinutes = data.gracePeriodMinutes;
+  const gracePeriodMinutes = rawGracePeriodMinutes === undefined
+    ? 0
+    : typeof rawGracePeriodMinutes === 'number'
+      && Number.isSafeInteger(rawGracePeriodMinutes)
+      && rawGracePeriodMinutes >= 0
+      ? rawGracePeriodMinutes
+      : null;
 
   if (
     !name ||
@@ -958,6 +978,8 @@ function mapLaboratory(
     !Number.isFinite(radius) ||
     radius < 1 ||
     radius > 500 ||
+    !courseIds ||
+    gracePeriodMinutes === null ||
     !createdAt ||
     Number.isNaN(Date.parse(createdAt)) ||
     !updatedAt ||
@@ -973,6 +995,8 @@ function mapLaboratory(
     longitude,
     radius,
     lantai,
+    courseIds,
+    gracePeriodMinutes,
     isActive: data.isActive !== false,
     createdAt,
     updatedAt,

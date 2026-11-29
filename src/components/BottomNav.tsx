@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, usePathname } from 'expo-router';
+import { router, usePathname, type Href } from 'expo-router';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuthSession } from '../features/auth/AuthSessionContext';
@@ -55,12 +55,15 @@ export default function BottomNav() {
   const insets = useSafeAreaInsets();
   const session = useAuthSession();
   const role = session?.status === 'authenticated' ? session.profile.role : null;
+  const visibleTabs = role === 'aslab'
+    ? TABS.filter((tab) => tab.key === 'beranda' || tab.key === 'profil')
+    : TABS;
 
   const handlePress = (tab: MainTab) => {
     if (tab === active) return;
 
     if (tab === 'beranda') {
-      router.replace(role ? getDashboardPath(role) : '/');
+      router.replace((role ? getDashboardPath(role) : '/') as Href);
       return;
     }
 
@@ -74,7 +77,7 @@ export default function BottomNav() {
     }
 
     if (tab === 'riwayat') {
-      if (role === 'asisten') {
+      if (role === 'asisten' || role === 'asprak') {
         router.replace('/assistant/riwayat');
       } else if (role === 'praktikan') {
         router.replace('/praktikan/riwayat');
@@ -93,7 +96,7 @@ export default function BottomNav() {
 
   return (
     <View style={[styles.container, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-      {TABS.map((tab) => {
+      {visibleTabs.map((tab) => {
         const isActive = tab.key === active;
         return (
           <TouchableOpacity

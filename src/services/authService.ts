@@ -197,7 +197,11 @@ function makeProfile(
     name: data.name,
     email: data.email,
     role,
-    ...(role === 'asisten' && assistantSemesterParity ? { assistantSemesterParity } : {}),
+    ...(
+      (role === 'asisten' || role === 'asprak') && assistantSemesterParity
+        ? { assistantSemesterParity }
+        : {}
+    ),
     ...(typeof data.studentCode === 'string' && data.studentCode.trim()
       ? { studentCode: data.studentCode }
       : {}),

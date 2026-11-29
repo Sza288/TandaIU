@@ -14,7 +14,11 @@ export default function PermitDetailScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <ScreenHeader title="Detail Izin" eyebrow="Pengajuan" />
+      <ScreenHeader
+        title="Detail Izin"
+        eyebrow="Pengajuan"
+        fallbackHref="/praktikan/permit"
+      />
       <ScrollView contentContainerStyle={styles.content}>
         {!permit ? (
           <View style={styles.empty}>

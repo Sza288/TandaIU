@@ -99,7 +99,11 @@ export default function SessionDetailScreen() {
   const sessionId = Array.isArray(params.id) ? params.id[0] : params.id;
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
-  const activeRole = profile?.role ?? null;
+  const activeRole = profile?.role === 'asprak'
+    ? 'asisten'
+    : profile?.role === 'aslab'
+      ? null
+      : profile?.role ?? null;
   const activePraktikanId = activeRole === 'praktikan' ? profile?.uid ?? null : null;
   const sessionResult = useSessions();
   const session = sessionResult.data.find((item) => item.id === sessionId);
@@ -114,15 +118,15 @@ export default function SessionDetailScreen() {
   );
   const attendanceResult = useSessionAttendance(sessionId, activePraktikanId);
   const currentUser = useMemo<CurrentUser | null>(() => {
-    if (!profile) return null;
+    if (!profile || !activeRole) return null;
     return {
       uid: profile.uid,
       name: profile.name,
       email: profile.email,
-      role: profile.role,
+      role: activeRole,
       ...(profile.studentCode ? { studentCode: profile.studentCode } : {}),
     };
-  }, [profile]);
+  }, [activeRole, profile]);
   const activeAttendance = attendanceResult.data.find(
     (attendance) => attendance.praktikanId === activePraktikanId,
   );

@@ -50,3 +50,6 @@ ui-debug.log
 /android
 
 google-services.json
+
+# Read-only Production audit output can contain original Firestore document IDs.
+/reports/firestore-production-audit.json
