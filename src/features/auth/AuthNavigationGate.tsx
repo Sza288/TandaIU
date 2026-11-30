@@ -12,8 +12,24 @@ type AuthNavigationGateProps = {
 };
 
 function requiredRoles(pathname: string): readonly UserRole[] | undefined {
+  if (pathname === '/aslab' || pathname.startsWith('/aslab/')) {
+    return ['aslab'];
+  }
+  if (
+    pathname === '/assistant/manage/enrollments'
+    || pathname === '/assistant/manage/laboratory-form'
+  ) {
+    return ['aslab'];
+  }
+  if (
+    pathname === '/schedule'
+    || pathname.startsWith('/schedule/')
+    || pathname === '/maps'
+  ) {
+    return ['asisten', 'asprak', 'praktikan'];
+  }
   if (pathname === '/assistant' || pathname.startsWith('/assistant/')) {
-    return ['asisten'];
+    return ['asisten', 'asprak'];
   }
   if (pathname === '/praktikan' || pathname.startsWith('/praktikan/')) {
     return ['praktikan'];

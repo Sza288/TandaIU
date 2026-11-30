@@ -110,8 +110,11 @@ export default function ScheduleFormScreen() {
     description: getCourseName(item.courseId),
   }));
 
+  const selectedClass = classes.data.find((item) => item.id === classId);
   const laboratoryOptions = laboratories.data
-    .filter((item) => item.isActive !== false || item.id === laboratoryId)
+    .filter((item) => item.id === laboratoryId
+      || (item.isActive !== false && Boolean(selectedClass?.courseId)
+        && item.courseIds.includes(selectedClass?.courseId ?? '')))
     .map((item) => ({ value: item.id, label: item.name }));
   const selectedLaboratory = laboratories.data.find((item) => item.id === laboratoryId);
   const laboratoryHint = laboratories.loading
@@ -119,10 +122,9 @@ export default function ScheduleFormScreen() {
     : laboratories.error
       ? laboratories.error
       : laboratoryOptions.length === 0
-        ? 'Belum ada laboratorium aktif.'
-        : 'Laboratorium dipakai sebagai ruang praktikum pada jadwal ini.';
+        ? 'Belum ada laboratorium aktif yang terhubung ke mata kuliah kelas.'
+        : 'Pilih laboratorium aktif yang terhubung ke mata kuliah kelas.';
 
-  const selectedClass = classes.data.find((item) => item.id === classId);
   const courseName = selectedClass
     ? getCourseName(selectedClass.courseId)
     : courseId
@@ -142,6 +144,10 @@ export default function ScheduleFormScreen() {
     const selected = classes.data.find((item) => item.id === value);
     if (selected) {
       setCourseId(selected.courseId);
+      const currentLaboratory = laboratories.data.find((item) => item.id === laboratoryId);
+      if (currentLaboratory && !currentLaboratory.courseIds.includes(selected.courseId)) {
+        setLaboratoryId('');
+      }
     }
   };
 

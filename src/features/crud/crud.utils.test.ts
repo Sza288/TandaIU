@@ -1,11 +1,81 @@
+import { Alert, Platform } from 'react-native';
 import {
   addHoursToDateTime,
   combineDateTime,
+  confirmAction,
   fromDateTimeInput,
   scheduleMeetingDates,
   splitDateTimeInput,
   weekdayOfDate,
 } from './crud.utils';
+
+describe('confirmAction platform behavior', () => {
+  const originalPlatformDescriptor = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalPlatformDescriptor) {
+      Object.defineProperty(Platform, 'OS', originalPlatformDescriptor);
+    }
+    if (originalWindowDescriptor) {
+      Object.defineProperty(globalThis, 'window', originalWindowDescriptor);
+    } else {
+      Reflect.deleteProperty(globalThis, 'window');
+    }
+  });
+
+  it('runs the callback once only when the Web confirmation is accepted', () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    const confirm = jest.fn().mockReturnValueOnce(true);
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { confirm },
+    });
+    const onConfirm = jest.fn();
+
+    confirmAction({ title: 'Simpan?', message: 'Lanjutkan?', onConfirm });
+
+    expect(confirm).toHaveBeenCalledWith('Simpan?\n\nLanjutkan?');
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not run the callback when the Web confirmation is cancelled', () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'web' });
+    const confirm = jest.fn().mockReturnValueOnce(false);
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      value: { confirm },
+    });
+    const onConfirm = jest.fn();
+
+    confirmAction({ title: 'Simpan?', message: 'Lanjutkan?', onConfirm });
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it('keeps the native Alert buttons and delegates the operation to confirmation', () => {
+    Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+    const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const onConfirm = jest.fn();
+
+    confirmAction({
+      title: 'Nonaktifkan?',
+      message: 'Riwayat tetap tersimpan.',
+      confirmLabel: 'Nonaktifkan',
+      destructive: true,
+      onConfirm,
+    });
+
+    expect(alert).toHaveBeenCalledTimes(1);
+    const buttons = alert.mock.calls[0][2];
+    expect(buttons?.[0]).toMatchObject({ text: 'Batal', style: 'cancel' });
+    expect(buttons?.[0].onPress).toBeUndefined();
+    expect(buttons?.[1]).toMatchObject({ text: 'Nonaktifkan', style: 'destructive' });
+    buttons?.[1].onPress?.();
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('session form Asia/Jakarta date handling', () => {
   const originalTimezone = process.env.TZ;

@@ -49,6 +49,8 @@ export type LaboratoryDoc = {
   longitude: number;
   radius: number;
   lantai: number;
+  courseIds: string[];
+  gracePeriodMinutes: number;
   /** Laboratorium nonaktif tetap tersimpan, tetapi tidak dapat dipilih untuk sesi. */
   isActive: boolean;
   createdAt: string;

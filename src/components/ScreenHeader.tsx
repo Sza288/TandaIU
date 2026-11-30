@@ -1,7 +1,7 @@
 import { ReactNode } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
+import { useRouter, type Href } from 'expo-router';
 import { colors, fonts } from '../theme';
 
 type Props = {
@@ -9,10 +9,28 @@ type Props = {
   eyebrow?: string;
   right?: ReactNode;
   onBack?: () => void;
+  fallbackHref?: Href;
 };
 
-export default function ScreenHeader({ title, eyebrow, right, onBack }: Props) {
+export default function ScreenHeader({
+  title,
+  eyebrow,
+  right,
+  onBack,
+  fallbackHref = '/home',
+}: Props) {
   const router = useRouter();
+  const handleBack = () => {
+    if (onBack) {
+      onBack();
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    router.replace(fallbackHref);
+  };
 
   return (
     <View style={styles.container}>
@@ -20,7 +38,7 @@ export default function ScreenHeader({ title, eyebrow, right, onBack }: Props) {
         accessibilityRole="button"
         accessibilityLabel="Kembali"
         style={styles.iconButton}
-        onPress={onBack ?? (() => router.back())}
+        onPress={handleBack}
         activeOpacity={0.8}
       >
         <Ionicons name="chevron-back" size={20} color={colors.text} />

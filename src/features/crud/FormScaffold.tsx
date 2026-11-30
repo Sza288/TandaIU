@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, type Href } from 'expo-router';
 import { ReactNode } from 'react';
 import {
   ActivityIndicator,
@@ -24,6 +24,7 @@ type Props = {
   submitting: boolean;
   submitDisabled?: boolean;
   formError?: string | null;
+  backHref?: Href;
   children: ReactNode;
 };
 
@@ -35,6 +36,7 @@ export default function FormScaffold({
   submitting,
   submitDisabled = false,
   formError,
+  backHref = '/assistant/manage',
   children,
 }: Props) {
   const router = useRouter();
@@ -50,7 +52,7 @@ export default function FormScaffold({
         <ScreenHeader
           title={title}
           eyebrow={eyebrow}
-          onBack={() => goBackOr(router, '/assistant/manage')}
+          onBack={() => goBackOr(router, backHref)}
         />
         <ScrollView
           contentContainerStyle={styles.content}
@@ -92,7 +94,13 @@ export default function FormScaffold({
   );
 }
 
-export function FormLoadingScreen({ title }: { title: string }) {
+export function FormLoadingScreen({
+  title,
+  backHref = '/assistant/manage',
+}: {
+  title: string;
+  backHref?: Href;
+}) {
   const router = useRouter();
 
   return (
@@ -101,7 +109,7 @@ export function FormLoadingScreen({ title }: { title: string }) {
       <ScreenHeader
         title={title}
         eyebrow="Kelola Praktikum"
-        onBack={() => goBackOr(router, '/assistant/manage')}
+        onBack={() => goBackOr(router, backHref)}
       />
       <View style={styles.loading}>
         <ActivityIndicator color={colors.primary} />

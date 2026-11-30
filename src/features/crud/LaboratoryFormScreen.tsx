@@ -1,9 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
+import { useAuthSession } from '../auth/AuthSessionContext';
 import {
   createLaboratory,
   getLaboratoryById,
@@ -13,9 +15,9 @@ import {
 import { colors, fonts, radius, spacing } from '../../theme';
 import { LABORATORY_LIMITS, type LaboratoryInput } from '../../types/praktikum';
 import {
+  confirmAction,
   fieldForMessage,
   getErrorMessage,
-  returnToManage,
 } from './crud.utils';
 import FormScaffold, { FormLoadingScreen } from './FormScaffold';
 import { FormNote, FormTextField } from './FormField';
@@ -25,7 +27,9 @@ type LaboratoryField =
   | 'latitude'
   | 'longitude'
   | 'radius'
-  | 'lantai';
+  | 'lantai'
+  | 'gracePeriodMinutes'
+  | 'courseIds';
 
 const LABORATORY_FIELDS: { field: LaboratoryField; prefix: string }[] = [
   { field: 'name', prefix: 'Nama laboratorium' },
@@ -33,6 +37,8 @@ const LABORATORY_FIELDS: { field: LaboratoryField; prefix: string }[] = [
   { field: 'longitude', prefix: 'Longitude' },
   { field: 'radius', prefix: 'Radius' },
   { field: 'lantai', prefix: 'Lantai' },
+  { field: 'gracePeriodMinutes', prefix: 'Grace period' },
+  { field: 'courseIds', prefix: 'Mata kuliah' },
 ];
 
 function parseDecimal(value: string): number {
@@ -40,6 +46,9 @@ function parseDecimal(value: string): number {
 }
 
 export default function LaboratoryFormScreen() {
+  const auth = useAuthSession();
+  const profile = auth?.status === 'authenticated' ? auth.profile : null;
+  const courseCatalog = useAslabCourseCatalog(profile?.role === 'aslab' ? profile.uid : null);
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const id = Array.isArray(params.id) ? params.id[0] : params.id;
   const isEdit = Boolean(id);
@@ -50,6 +59,8 @@ export default function LaboratoryFormScreen() {
   const [longitude, setLongitude] = useState('');
   const [radius, setRadius] = useState('');
   const [lantai, setLantai] = useState('');
+  const [gracePeriodMinutes, setGracePeriodMinutes] = useState('0');
+  const [courseIds, setCourseIds] = useState<string[]>([]);
   const [createdAt, setCreatedAt] = useState(() => new Date().toISOString());
   const [errors, setErrors] = useState<Partial<Record<LaboratoryField, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -72,6 +83,8 @@ export default function LaboratoryFormScreen() {
           setLongitude(String(laboratory.longitude));
           setRadius(String(laboratory.radius));
           setLantai(String(laboratory.lantai));
+          setGracePeriodMinutes(String(laboratory.gracePeriodMinutes));
+          setCourseIds(laboratory.courseIds);
           setCreatedAt(laboratory.createdAt);
         }
         setReady(true);
@@ -122,6 +135,10 @@ export default function LaboratoryFormScreen() {
   const handleSubmit = async () => {
     setErrors({});
     setFormError(null);
+    if (courseCatalog.loading || courseCatalog.error) {
+      setFormError(courseCatalog.error ?? 'Katalog mata kuliah masih dimuat. Coba lagi.');
+      return;
+    }
 
     const now = new Date().toISOString();
     const input: LaboratoryInput = {
@@ -130,6 +147,10 @@ export default function LaboratoryFormScreen() {
       longitude: parseDecimal(longitude),
       radius: parseDecimal(radius),
       lantai: parseDecimal(lantai),
+      gracePeriodMinutes: gracePeriodMinutes.trim()
+        ? Number(gracePeriodMinutes.trim())
+        : Number.NaN,
+      courseIds,
       createdAt,
       updatedAt: now,
     };
@@ -154,7 +175,7 @@ export default function LaboratoryFormScreen() {
       } else {
         await createLaboratory(input);
       }
-      returnToManage();
+      router.replace('/aslab/laboratories' as Href);
     } catch (error) {
       setFormError(getErrorMessage(error));
     } finally {
@@ -164,17 +185,28 @@ export default function LaboratoryFormScreen() {
 
   if (!ready) {
     return (
-      <FormLoadingScreen title={isEdit ? 'Edit Laboratorium' : 'Tambah Laboratorium'} />
+      <FormLoadingScreen
+        title={isEdit ? 'Edit Laboratorium' : 'Tambah Laboratorium'}
+        backHref={'/aslab/laboratories' as Href}
+      />
     );
   }
 
   return (
     <FormScaffold
       title={isEdit ? 'Edit Laboratorium' : 'Tambah Laboratorium'}
+      eyebrow="Manajemen Aslab"
       submitLabel="Simpan Laboratorium"
-      onSubmit={() => {
-        void handleSubmit();
-      }}
+      backHref={'/aslab/laboratories' as Href}
+      onSubmit={() => confirmAction({
+        title: isEdit ? 'Simpan perubahan?' : 'Tambah laboratorium?',
+        message: 'Periksa kembali data laboratorium sebelum menyimpan.',
+        confirmLabel: 'Simpan',
+        destructive: false,
+        onConfirm: () => {
+          void handleSubmit();
+        },
+      })}
       submitting={submitting}
       formError={formError}
     >
@@ -194,6 +226,38 @@ export default function LaboratoryFormScreen() {
         keyboardType="number-pad"
         error={errors.lantai}
       />
+
+      <Text style={styles.sectionLabel}>Mata kuliah yang dapat menggunakan lab</Text>
+      <Text style={styles.locationHint}>Satu laboratorium dapat digunakan oleh beberapa mata kuliah.</Text>
+      {courseCatalog.loading ? <ActivityIndicator color={colors.primary} /> : null}
+      {courseCatalog.error ? <Text style={styles.fieldError}>{courseCatalog.error}</Text> : null}
+      <View style={styles.courseList}>
+        {courseCatalog.data.map((course) => {
+          const selected = courseIds.includes(course.id);
+          return (
+            <Pressable
+              key={course.id}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: selected }}
+              onPress={() => setCourseIds((current) => selected
+                ? current.filter((id) => id !== course.id)
+                : [...current, course.id])}
+              style={[styles.courseOption, selected && styles.courseOptionSelected]}
+            >
+              <Ionicons
+                name={selected ? 'checkbox' : 'square-outline'}
+                size={20}
+                color={selected ? colors.primary : colors.textMuted}
+              />
+              <Text style={styles.courseText}>{course.name}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {!courseCatalog.loading && !courseCatalog.error && courseCatalog.data.length === 0 ? (
+        <Text style={styles.fieldError}>Katalog mata kuliah belum tersedia.</Text>
+      ) : null}
+      {errors.courseIds ? <Text style={styles.fieldError}>{errors.courseIds}</Text> : null}
 
       <Pressable
         accessibilityRole="button"
@@ -254,6 +318,16 @@ export default function LaboratoryFormScreen() {
         hint={`Radius ${LABORATORY_LIMITS.minRadius} m sampai ${LABORATORY_LIMITS.maxRadius} m.`}
       />
 
+      <FormTextField
+        label="Grace period presensi (menit)"
+        value={gracePeriodMinutes}
+        onChangeText={setGracePeriodMinutes}
+        placeholder="0"
+        keyboardType="number-pad"
+        error={errors.gracePeriodMinutes}
+        hint="Bilangan bulat mulai dari 0 menit."
+      />
+
       <FormNote>
         Radius menentukan jarak maksimum praktikan dari laboratorium saat presensi. Ambil
         koordinat langsung di lokasi agar jarak yang dihitung backend sesuai kondisi asli.
@@ -301,5 +375,39 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 11,
     lineHeight: 16,
+  },
+  sectionLabel: {
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+  courseList: {
+    gap: spacing.xs,
+  },
+  courseOption: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  courseOptionSelected: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySofter,
+  },
+  courseText: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+  },
+  fieldError: {
+    color: colors.danger,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
   },
 });

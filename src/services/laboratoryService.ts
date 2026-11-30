@@ -4,7 +4,10 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
+  runTransaction,
   updateDoc,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 
@@ -14,6 +17,10 @@ import {
   type LaboratoryDoc,
   type LaboratoryInput,
 } from '../types/praktikum';
+
+import { normalizeLaboratoryName } from '../utils/laboratory';
+
+export { normalizeLaboratoryName } from '../utils/laboratory';
 
 function requireNonEmpty(value: string, label: string): void {
   if (typeof value !== 'string' || value.trim() === '') {
@@ -72,10 +79,6 @@ function requireIsoDate(value: string, label: string): void {
   }
 }
 
-export function normalizeLaboratoryName(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 export function validateLaboratoryInput(input: LaboratoryInput): void {
   requireNonEmpty(input.name, 'Nama laboratorium');
   requireLatitude(input.latitude);
@@ -84,23 +87,20 @@ export function validateLaboratoryInput(input: LaboratoryInput): void {
   requireLantai(input.lantai);
   requireIsoDate(input.createdAt, 'Tanggal dibuat');
   requireIsoDate(input.updatedAt, 'Tanggal diperbarui');
-}
-
-function ensureUniqueName(
-  input: LaboratoryInput,
-  others: LaboratoryDoc[],
-): void {
-  const target = normalizeLaboratoryName(input.name);
-  const duplicate = others.some(
-    (laboratory) => normalizeLaboratoryName(laboratory.name) === target,
-  );
-  if (duplicate) {
-    throw new Error('Nama laboratorium sudah dipakai.');
+  if (!Array.isArray(input.courseIds)
+    || input.courseIds.length === 0
+    || input.courseIds.some((courseId) => typeof courseId !== 'string' || !courseId.trim())
+    || new Set(input.courseIds).size !== input.courseIds.length) {
+    throw new Error('Pilih setidaknya satu mata kuliah tanpa duplikasi.');
+  }
+  if (!Number.isSafeInteger(input.gracePeriodMinutes) || input.gracePeriodMinutes < 0) {
+    throw new Error('Grace period harus berupa bilangan bulat nol atau lebih.');
   }
 }
 
 type FirestoreErrorLike = {
   code?: unknown;
+  message?: unknown;
 };
 
 function mapFirestoreError(error: unknown): Error {
@@ -110,10 +110,16 @@ function mapFirestoreError(error: unknown): Error {
       : '';
 
   if (code.includes('permission-denied')) {
-    return new Error('Anda tidak memiliki izin untuk melakukan aksi ini');
+    return Object.assign(new Error('Anda tidak memiliki izin untuk melakukan aksi ini'), { code });
   }
   if (code.includes('unavailable')) {
-    return new Error('Koneksi bermasalah, coba lagi');
+    return Object.assign(new Error('Koneksi bermasalah, coba lagi'), { code });
+  }
+  if (code.includes('already-exists')) {
+    return Object.assign(new Error('Nama laboratorium sudah dipakai.'), { code });
+  }
+  if (error instanceof Error && error.message) {
+    return new Error(error.message);
   }
   return new Error('Terjadi kesalahan saat menghubungi server. Silakan coba lagi.');
 }
@@ -130,20 +136,20 @@ export async function createLaboratory(
   input: LaboratoryInput,
 ): Promise<LaboratoryDoc> {
   validateLaboratoryInput(input);
-  const payload: LaboratoryInput & { isActive: boolean } = {
+  const payload: Omit<LaboratoryDoc, 'id'> = {
     ...input,
     name: input.name.trim(),
     isActive: true,
   };
-
-  const existing = await getAllLaboratories();
-  ensureUniqueName(payload, existing);
-
   return runFirestore(async () => {
-    const reference = await addDoc(
-      collection(db, COLLECTIONS.laboratories),
-      payload,
-    );
+    const existing = await getDocs(collection(db, COLLECTIONS.laboratories));
+    const normalizedName = normalizeLaboratoryName(payload.name);
+    if (existing.docs.some((item) =>
+      typeof item.data().name === 'string'
+      && normalizeLaboratoryName(item.data().name) === normalizedName)) {
+      throw Object.assign(new Error('Nama laboratorium sudah dipakai.'), { code: 'already-exists' });
+    }
+    const reference = await addDoc(collection(db, COLLECTIONS.laboratories), payload);
     return { id: reference.id, ...payload };
   });
 }
@@ -157,20 +163,24 @@ export async function updateLaboratory(
     ...input,
     name: input.name.trim(),
   };
-
-  const current = await getLaboratoryById(id);
-  if (!current) {
-    throw new Error('Laboratorium tidak ditemukan.');
-  }
-  const existing = await getAllLaboratories();
-  ensureUniqueName(
-    payload,
-    existing.filter((laboratory) => laboratory.id !== id),
-  );
-
   return runFirestore(async () => {
-    await updateDoc(doc(db, COLLECTIONS.laboratories, id), payload);
-    return { id, ...payload, isActive: current.isActive };
+    const current = await getLaboratoryByIdUnsafe(id);
+    if (!current) throw new Error('Laboratorium tidak ditemukan.');
+    if (current.createdAt !== payload.createdAt) {
+      throw new Error('Data laboratorium berubah. Muat ulang sebelum menyimpan.');
+    }
+    const existing = await getDocs(collection(db, COLLECTIONS.laboratories));
+    const normalizedName = normalizeLaboratoryName(payload.name);
+    if (existing.docs.some((item) => item.id !== id
+      && typeof item.data().name === 'string'
+      && normalizeLaboratoryName(item.data().name) === normalizedName)) {
+      throw Object.assign(new Error('Nama laboratorium sudah dipakai.'), { code: 'already-exists' });
+    }
+    await updateDoc(doc(db, COLLECTIONS.laboratories, id), {
+      ...payload,
+      isActive: current.isActive,
+    });
+    return { ...current, ...payload };
   });
 }
 
@@ -183,10 +193,25 @@ function toLaboratoryDoc(
   id: string,
   data: Omit<LaboratoryDoc, 'id'>,
 ): LaboratoryDoc {
+  const rawCourseIds: unknown = data.courseIds;
+  const rawGracePeriodMinutes: unknown = data.gracePeriodMinutes;
+  if (rawCourseIds !== undefined
+    && (!Array.isArray(rawCourseIds)
+      || rawCourseIds.some((courseId) => typeof courseId !== 'string'))) {
+    throw new Error('Relasi mata kuliah laboratorium perlu diperiksa.');
+  }
+  if (rawGracePeriodMinutes !== undefined
+    && (typeof rawGracePeriodMinutes !== 'number'
+      || !Number.isSafeInteger(rawGracePeriodMinutes)
+      || rawGracePeriodMinutes < 0)) {
+    throw new Error('Grace period laboratorium tidak valid.');
+  }
   return {
     ...data,
     id,
     isActive: data.isActive !== false,
+    courseIds: rawCourseIds ?? [],
+    gracePeriodMinutes: rawGracePeriodMinutes ?? 0,
   };
 }
 
@@ -220,20 +245,67 @@ export async function setLaboratoryActive(
   id: string,
   isActive: boolean,
 ): Promise<LaboratoryDoc> {
-  const current = await getLaboratoryById(id);
-  if (!current) {
-    throw new Error('Laboratorium tidak ditemukan.');
-  }
-
   return runFirestore(async () => {
     await updateDoc(doc(db, COLLECTIONS.laboratories, id), {
       isActive,
       updatedAt: new Date().toISOString(),
     });
-    return { ...current, isActive };
+    const current = await getLaboratoryByIdUnsafe(id);
+    if (!current) throw new Error('Laboratorium tidak ditemukan setelah status diperbarui.');
+    return current;
   });
 }
 
 export async function deleteLaboratory(id: string): Promise<void> {
   await setLaboratoryActive(id, false);
+}
+
+export async function addLaboratoryCourse(
+  laboratoryId: string,
+  courseId: string,
+): Promise<void> {
+  const trimmedCourseId = courseId.trim();
+  if (!trimmedCourseId) throw new Error('Pilih mata kuliah yang valid.');
+  await runFirestore(async () => runTransaction(db, async (transaction) => {
+    const laboratoryRef = doc(db, COLLECTIONS.laboratories, laboratoryId);
+    const courseRef = doc(db, 'courseCatalog', trimmedCourseId);
+    const [laboratory, course] = await Promise.all([
+      transaction.get(laboratoryRef),
+      transaction.get(courseRef),
+    ]);
+    if (!laboratory.exists()) throw new Error('Laboratorium tidak ditemukan.');
+    if (!course.exists()) throw new Error('Mata kuliah tidak ditemukan di katalog.');
+    const courseIds = laboratory.data().courseIds;
+    if (courseIds !== undefined && (!Array.isArray(courseIds)
+      || courseIds.some((item) => typeof item !== 'string'))) {
+      throw new Error('Relasi mata kuliah laboratorium perlu diperiksa.');
+    }
+    transaction.update(laboratoryRef, {
+      courseIds: [...new Set([...(courseIds ?? []), trimmedCourseId])],
+      updatedAt: new Date().toISOString(),
+    });
+  }));
+}
+
+export function subscribeToAslabLaboratories(
+  _uid: string,
+  onData: (laboratories: LaboratoryDoc[]) => void,
+  onError: (message: string) => void,
+): Unsubscribe {
+  return onSnapshot(
+    collection(db, COLLECTIONS.laboratories),
+    (snapshot) => {
+      try {
+        onData(snapshot.docs
+          .map((item) => toLaboratoryDoc(
+            item.id,
+            item.data() as Omit<LaboratoryDoc, 'id'>,
+          ))
+          .sort((a, b) => a.name.localeCompare(b.name)));
+      } catch (error) {
+        onError(mapFirestoreError(error).message);
+      }
+    },
+    (error) => onError(mapFirestoreError(error).message),
+  );
 }

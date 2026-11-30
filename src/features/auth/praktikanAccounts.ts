@@ -52,6 +52,13 @@ const ASSISTANT_ACCOUNT: PraktikanAccount = {
   note: 'Asisten',
 };
 
+const ASLAB_ACCOUNT: PraktikanAccount = {
+  id: 'account-aslab1',
+  name: 'Aslab 1',
+  email: 'aslab@tandaiu.com',
+  note: 'Asisten Laboratorium',
+};
+
 const TRAILING_ACCOUNTS: PraktikanAccount[] = [
   {
     id: 'account-praktikan1',
@@ -93,6 +100,7 @@ function dedupeByEmail(accounts: PraktikanAccount[]): PraktikanAccount[] {
  */
 export const praktikanAccounts: PraktikanAccount[] = dedupeByEmail([
   ASSISTANT_ACCOUNT,
+  ASLAB_ACCOUNT,
   ...praktikanEntries,
   ...TRAILING_ACCOUNTS,
 ]);
