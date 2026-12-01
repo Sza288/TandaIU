@@ -120,12 +120,11 @@ Aturan singkat: kode non-rute (komponen, hook, util) disimpan **di luar** `src/a
 
 ### Asumsi distribusi anggota (Sprint 4)
 
-- Keanggotaan laboratorium (`laboratoryMembers`) menyimpan `uid`, `role`, `laboratoryId`, dan `active`; nama/NIM praktikan diambil dari `studentDirectory` saat tampil.
-- Keanggotaan ganda pada laboratorium yang sama ditolak. Transfer menonaktifkan keanggotaan asal lalu mengaktifkan/membuat tujuan, tanpa mengubah enrollment, jadwal, sesi, atau riwayat lama.
-- Bulk impor praktikan memetakan `studentCode` ke `uid` lewat `studentDirectory`. Bulk dan single Asprak memerlukan direktori akun Asprak yang belum tersedia, sehingga single Asprak memakai UID manual dan bulk Asprak ditunda sampai kontrak direktori Asprak disepakati.
-- Karena `studentDirectory` hanya bisa dibaca dengan query ber-scope paritas (sesuai Firestore Rules), layar distribusi Aslab meminta Aslab memilih paritas semester (ganjil/genap) untuk memuat direktori; nilai default memakai `ACTIVE_ACADEMIC_TERM`.
-- Dashboard history memakai data keuangan mock sesuai kontrak `FineSummary`/`PaymentResult` sampai koleksi `fines` (Nadia) dan `payments` (Olivia) tersedia.
-- Layar distribusi dan history Aslab berada di `/aslab/manage/*` dan `/aslab/history` (konsisten dengan namespace Aslab Nabila), bukan `/assistant/*`.
+- Keanggotaan laboratorium (`laboratoryMembers`) menyimpan `uid`, `role`, `laboratoryId`, dan `active`; nama/NIM praktikan diambil dari `studentDirectory` (kedua paritas ganjil & genap) saat tampil.
+- Keanggotaan ganda pada laboratorium yang sama ditolak. Transfer mendukung satu atau banyak praktikan (`laboratoryMembers`) maupun Asprak (`asprakAssignments`), menonaktifkan asal lalu mengaktifkan tujuan tanpa mengubah enrollment, jadwal, sesi, atau riwayat lama.
+- Impor massal mendukung file Excel (`.xlsx`), CSV (`.csv`), dan input teks CSV manual dengan review & edit baris inline. Praktikan memetakan `studentCode` ke `uid` lewat `studentDirectory`, sedangkan Asprak memetakan `email` ke `uid` lewat koleksi `asprakDirectory` (dimigrasi dari `users` memakai `scripts/migrate-asprak-directory.cjs`).
+- Dashboard history (`/aslab/history`) memisahkan tab **Keuangan Denda** dan **Aktivitas Sesi** dengan filter Hari/Minggu/Bulan; data keuangan memakai mock contract `FineSummary`/`PaymentResult` sampai koleksi `fines` (Nadia) dan `payments` (Olivia) terintegrasi.
+- Layar distribusi dan history Aslab berada di `/aslab/manage/*` dan `/aslab/history` (konsisten dengan namespace Aslab).
 
 ### Aturan penghapusan data
 
