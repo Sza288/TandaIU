@@ -4,6 +4,7 @@ import { NunitoSans_700Bold } from '@expo-google-fonts/nunito-sans/700Bold';
 import { NunitoSans_800ExtraBold } from '@expo-google-fonts/nunito-sans/800ExtraBold';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider } from '../features/auth/AuthSessionContext';
 import AuthNavigationGate from '../features/auth/AuthNavigationGate';
@@ -35,6 +36,7 @@ export default function RootLayout() {
   }
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <AuthProvider>
       <NotificationRegistration />
       <NotificationNavigation />
@@ -114,9 +116,10 @@ export default function RootLayout() {
               options={{ title: 'Ulasan Praktikum', headerShown: false }}
             />
             <Stack.Screen name="auth/login" options={{ headerShown: false }} />
-            <Stack.Screen name="auth/register" options={{ headerShown: false }} />
+            <Stack.Screen name="auth/register" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
           </Stack>
       </AuthNavigationGate>
     </AuthProvider>
+    </GestureHandlerRootView>
   );
 }
