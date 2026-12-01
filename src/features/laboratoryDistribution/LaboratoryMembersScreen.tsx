@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenHeader from '../../components/ScreenHeader';
-import { useAuthSession } from '../auth/AuthSessionContext';
+import { ACTIVE_ACADEMIC_TERM } from '../../config/academicTerm';
 import { useLaboratories } from '../../hooks/useLaboratories';
 import {
   useAsprakAssignments,
@@ -21,13 +21,13 @@ import {
 } from '../../hooks/useLaboratoryMembers';
 import { removeLaboratoryMember } from '../../services/laboratoryMembershipService';
 import { colors, fonts, radius, spacing } from '../../theme';
+import type { AcademicTerm } from '../../types';
+import { goBackOr } from '../crud/crud.utils';
 
 type MemberView = 'praktikan' | 'asprak';
 
 export default function LaboratoryMembersScreen() {
-  const authSession = useAuthSession();
-  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
-  const parity = profile?.role === 'asisten' ? profile.assistantSemesterParity : undefined;
+  const [parity, setParity] = useState<AcademicTerm>(ACTIVE_ACADEMIC_TERM);
 
   const laboratories = useLaboratories();
   const activeLaboratories = useMemo(
@@ -46,7 +46,7 @@ export default function LaboratoryMembersScreen() {
   const assignments = useAsprakAssignments(
     selectedLab ? { laboratoryId: selectedLab.id } : undefined,
   );
-  const directory = useEligiblePraktikans(parity ? { semesterParity: parity } : undefined);
+  const directory = useEligiblePraktikans({ semesterParity: parity });
 
   const [search, setSearch] = useState('');
   const [removingUid, setRemovingUid] = useState<string | null>(null);
@@ -107,18 +107,31 @@ export default function LaboratoryMembersScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
-        eyebrow="Peran Asisten"
+        eyebrow="Manajemen Laboratorium"
         title="Anggota Laboratorium"
-        onBack={() => router.back()}
+        onBack={() => goBackOr(router, '/aslab' as Href)}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.assignment}>
-          <Ionicons name="lock-closed-outline" size={18} color={colors.primaryDark} />
-          <Text style={styles.assignmentText}>
-            {parity
-              ? `Akses dibatasi ke semester ${parity}.`
-              : 'Penugasan semester akun ini belum dikonfigurasi admin.'}
-          </Text>
+        <View style={styles.parityBlock}>
+          <Text style={styles.parityLabel}>Semester praktikan</Text>
+          <View style={styles.viewRow}>
+            {(['ganjil', 'genap'] as const).map((item) => {
+              const active = item === parity;
+              return (
+                <Pressable
+                  key={item}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setParity(item)}
+                  style={[styles.viewChip, active && styles.viewChipActive]}
+                >
+                  <Text style={[styles.viewChipText, active && styles.viewChipTextActive]}>
+                    {item === 'ganjil' ? 'Ganjil' : 'Genap'}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
         </View>
 
         <View style={styles.viewRow}>
@@ -198,7 +211,7 @@ export default function LaboratoryMembersScreen() {
               <>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push('/assistant/manage/laboratory-member-form' as Href)}
+                  onPress={() => router.push('/aslab/manage/laboratory-member-form' as Href)}
                   style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
                 >
                   <Ionicons name="person-add-outline" size={18} color={colors.textOnPrimary} />
@@ -207,7 +220,7 @@ export default function LaboratoryMembersScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push('/assistant/manage/laboratory-member-bulk' as Href)}
+                  onPress={() => router.push('/aslab/manage/laboratory-member-bulk' as Href)}
                   style={({ pressed }) => [styles.importButton, pressed && styles.pressed]}
                 >
                   <Ionicons name="document-text-outline" size={18} color={colors.primaryDark} />
@@ -216,7 +229,7 @@ export default function LaboratoryMembersScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push('/assistant/manage/laboratory-member-transfer' as Href)}
+                  onPress={() => router.push('/aslab/manage/laboratory-member-transfer' as Href)}
                   style={({ pressed }) => [styles.importButton, pressed && styles.pressed]}
                 >
                   <Ionicons name="swap-horizontal-outline" size={18} color={colors.primaryDark} />
@@ -274,7 +287,7 @@ export default function LaboratoryMembersScreen() {
               <>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => router.push('/assistant/manage/laboratory-asprak-form' as Href)}
+                  onPress={() => router.push('/aslab/manage/laboratory-asprak-form' as Href)}
                   style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
                 >
                   <Ionicons name="person-add-outline" size={18} color={colors.textOnPrimary} />
@@ -317,11 +330,11 @@ export default function LaboratoryMembersScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md },
-  assignment: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
+  parityBlock: {
+    gap: spacing.sm,
     padding: spacing.md, backgroundColor: colors.primarySofter, borderRadius: radius.md,
   },
-  assignmentText: { flex: 1, color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  parityLabel: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
   viewRow: { flexDirection: 'row', gap: spacing.sm },
   viewChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
   viewChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },

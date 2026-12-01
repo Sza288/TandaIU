@@ -9,17 +9,16 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { useAuthSession } from '../auth/AuthSessionContext';
+import { ACTIVE_ACADEMIC_TERM } from '../../config/academicTerm';
 import { useLaboratories } from '../../hooks/useLaboratories';
 import { useEligiblePraktikans } from '../../hooks/useLaboratoryMembers';
 import { createLaboratoryMember } from '../../services/laboratoryMembershipService';
 import { colors, fonts, radius, spacing } from '../../theme';
+import type { AcademicTerm } from '../../types';
 import FormScaffold from '../crud/FormScaffold';
 
 export default function MemberFormScreen() {
-  const authSession = useAuthSession();
-  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
-  const parity = profile?.role === 'asisten' ? profile.assistantSemesterParity : undefined;
+  const [parity, setParity] = useState<AcademicTerm>(ACTIVE_ACADEMIC_TERM);
 
   const laboratories = useLaboratories();
   const activeLaboratories = useMemo(
@@ -31,9 +30,10 @@ export default function MemberFormScreen() {
   const selectedLab = activeLaboratories.find((item) => item.id === selectedLabId)
     ?? activeLaboratories[0];
 
-  const eligible = useEligiblePraktikans(
-    parity ? { semesterParity: parity, laboratoryId: selectedLab?.id } : undefined,
-  );
+  const eligible = useEligiblePraktikans({
+    semesterParity: parity,
+    laboratoryId: selectedLab?.id,
+  });
 
   const [search, setSearch] = useState('');
   const [selectedUid, setSelectedUid] = useState('');
@@ -61,7 +61,7 @@ export default function MemberFormScreen() {
         uid: selectedUid,
         role: 'praktikan',
       });
-      router.replace('/assistant/manage/laboratory-members' as Href);
+      router.replace('/aslab/manage/laboratory-members' as Href);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Gagal mendaftarkan praktikan.');
     } finally {
@@ -80,14 +80,31 @@ export default function MemberFormScreen() {
       submitting={submitting}
       submitDisabled={!canSubmit}
       formError={formError}
+      backHref={'/aslab/manage/laboratory-members' as Href}
     >
-      <View style={styles.note}>
-        <Ionicons name="lock-closed-outline" size={18} color={colors.primaryDark} />
-        <Text style={styles.noteText}>
-          {parity
-            ? `Hanya praktikan semester ${parity} yang belum terdaftar di laboratorium terpilih.`
-            : 'Penugasan semester akun ini belum dikonfigurasi admin.'}
-        </Text>
+      <View style={styles.parityBlock}>
+        <Text style={styles.parityLabel}>Semester praktikan</Text>
+        <View style={styles.parityRow}>
+          {(['ganjil', 'genap'] as const).map((item) => {
+            const active = item === parity;
+            return (
+              <Pressable
+                key={item}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                onPress={() => {
+                  setParity(item);
+                  setSelectedUid('');
+                }}
+                style={[styles.parityChip, active && styles.parityChipActive]}
+              >
+                <Text style={[styles.parityChipText, active && styles.parityChipTextActive]}>
+                  {item === 'ganjil' ? 'Ganjil' : 'Genap'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
       </View>
 
       <Text style={styles.sectionTitle}>Pilih laboratorium</Text>
@@ -174,11 +191,13 @@ export default function MemberFormScreen() {
 }
 
 const styles = StyleSheet.create({
-  note: {
-    flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
-    padding: spacing.md, backgroundColor: colors.primarySofter, borderRadius: radius.md,
-  },
-  noteText: { flex: 1, color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  parityBlock: { gap: spacing.sm, padding: spacing.md, backgroundColor: colors.primarySofter, borderRadius: radius.md },
+  parityLabel: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  parityRow: { flexDirection: 'row', gap: spacing.sm },
+  parityChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  parityChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
+  parityChipText: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 13 },
+  parityChipTextActive: { color: colors.primaryDark },
   sectionTitle: { marginTop: spacing.sm, color: colors.text, fontFamily: fonts.bold, fontSize: 17 },
   labList: { gap: spacing.sm },
   labOption: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing.md, gap: 3 },

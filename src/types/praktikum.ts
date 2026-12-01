@@ -118,9 +118,6 @@ export type AsprakImportRow = {
   classId: string;
 };
 
-export type FineStatus = 'unpaid' | 'pending' | 'paid' | 'failed' | 'cancelled';
-export type PaymentStatus = 'pending' | 'success' | 'failed' | 'expired' | 'cancelled';
-
 export const LABORATORY_LIMITS = {
   minRadius: 1,
   maxRadius: 500,

@@ -53,24 +53,30 @@ export type Attendance = {
 
 export type Role = 'aslab' | 'asprak' | 'asisten' | 'praktikan';
 
+export type FineStatus = 'unpaid' | 'pending' | 'paid' | 'failed' | 'cancelled';
+export type PaymentStatus = 'pending' | 'success' | 'failed' | 'expired' | 'cancelled';
+
 export type FineSummary = {
   fineId: string;
+  uid: string;
   sessionId: string;
-  praktikanId: string;
-  praktikanName: string;
+  attendanceId: string;
   amount: number; // integer Rupiah
   currency: 'IDR';
-  status: 'unpaid' | 'pending' | 'paid' | 'failed' | 'cancelled';
+  status: FineStatus;
   createdAt: string;
+  reason: string;
 };
 
-export type PaymentSummary = {
+export type PaymentResult = {
   paymentId: string;
   fineId: string;
+  uid: string;
+  sessionId: string;
+  status: PaymentStatus;
   amount: number; // integer Rupiah
   currency: 'IDR';
-  status: 'pending' | 'success' | 'failed' | 'expired' | 'cancelled';
-  createdAt: string;
+  updatedAt: string;
 };
 
 export type MutationResult = {

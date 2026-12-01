@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -55,7 +55,7 @@ export default function AsprakFormScreen() {
         classIds: Array.from(selectedClassIds),
         scheduleIds: [],
       });
-      router.back();
+      router.replace('/aslab/manage/laboratory-members' as Href);
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Gagal menugaskan Asprak.');
     } finally {
@@ -74,6 +74,7 @@ export default function AsprakFormScreen() {
       submitting={submitting}
       submitDisabled={!canSubmit}
       formError={formError}
+      backHref={'/aslab/manage/laboratory-members' as Href}
     >
       <View style={styles.note}>
         <Ionicons name="information-circle-outline" size={18} color={colors.primaryDark} />
