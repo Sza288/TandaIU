@@ -3,7 +3,9 @@ import { router, Stack, type Href } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Modal,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -30,6 +32,46 @@ type OverviewTab = 'open' | 'upcoming';
 export default function PraktikanHomeScreen() {
   const [overviewTab, setOverviewTab] = useState<OverviewTab>('open');
   const [notifSheetOpen, setNotifSheetOpen] = useState(false);
+  const [notifSheet] = useState(() => {
+    const translateY = new Animated.Value(0);
+    const close = () => {
+      setNotifSheetOpen(false);
+      translateY.setValue(0);
+    };
+    const open = () => {
+      translateY.setValue(0);
+      setNotifSheetOpen(true);
+    };
+    const panResponder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+      onPanResponderMove: (_evt, gesture) => {
+        if (gesture.dy > 0) {
+          translateY.setValue(gesture.dy);
+        }
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        if (gesture.dy > 64 || gesture.vy > 0.35) {
+          Animated.timing(translateY, {
+            toValue: 420,
+            duration: 180,
+            useNativeDriver: true,
+          }).start(() => {
+            close();
+          });
+          return;
+        }
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: true,
+          tension: 80,
+          friction: 11,
+        }).start();
+      },
+    });
+    return { translateY, panResponder, open, close };
+  });
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
@@ -127,7 +169,7 @@ export default function PraktikanHomeScreen() {
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Buka riwayat notifikasi"
-            onPress={() => setNotifSheetOpen(true)}
+            onPress={notifSheet.open}
             style={({ pressed }) => [styles.bellButton, pressed && styles.bellButtonPressed]}
           >
             {({ pressed }) => (
@@ -409,36 +451,49 @@ export default function PraktikanHomeScreen() {
         visible={notifSheetOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => setNotifSheetOpen(false)}
+        onRequestClose={notifSheet.close}
       >
         <View style={styles.sheetRoot}>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Tutup notifikasi"
-            onPress={() => setNotifSheetOpen(false)}
+            onPress={notifSheet.close}
             style={styles.sheetBackdrop}
           />
-          <View style={styles.sheet}>
-            <View style={styles.sheetGrabber} />
-            <View style={styles.sheetHeader}>
-              <Text style={styles.sheetTitle}>Notifikasi</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Tutup"
-                onPress={() => setNotifSheetOpen(false)}
-                style={({ pressed }) => [styles.sheetClose, pressed && styles.sheetClosePressed]}
-              >
-                {({ pressed }) => (
-                  <Ionicons
-                    name="close"
-                    size={20}
-                    color={pressed ? colors.textOnPrimary : colors.inkSoft}
-                  />
-                )}
-              </Pressable>
+          <Animated.View
+            style={[styles.sheet, { transform: [{ translateY: notifSheet.translateY }] }]}
+            {...notifSheet.panResponder.panHandlers}
+          >
+            <View style={styles.sheetDragHandle}>
+              <View style={styles.sheetGrabber} />
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>Notifikasi</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tutup"
+                  onPress={notifSheet.close}
+                  style={({ pressed }) => [styles.sheetClose, pressed && styles.sheetClosePressed]}
+                >
+                  {({ pressed }) => (
+                    <Ionicons
+                      name="close"
+                      size={20}
+                      color={pressed ? colors.textOnPrimary : colors.inkSoft}
+                    />
+                  )}
+                </Pressable>
+              </View>
             </View>
 
-            <ScrollView style={styles.sheetList} contentContainerStyle={styles.sheetListContent}>
+            <ScrollView
+              style={styles.sheetList}
+              contentContainerStyle={styles.sheetListContent}
+              onScrollEndDrag={(event) => {
+                if (event.nativeEvent.contentOffset.y < -36) {
+                  notifSheet.close();
+                }
+              }}
+            >
               {openSessions.length === 0 && recentAttendances.length === 0 ? (
                 <View style={styles.emptyCardBody}>
                   <View style={styles.emptyIconCircle}>
@@ -462,7 +517,7 @@ export default function PraktikanHomeScreen() {
                       style={({ pressed }) => [styles.notifRow, pressed && styles.rowPressed]}
                     >
                       <View style={styles.notifIconActive}>
-                        <Ionicons name="notifications" size={17} color={colors.primary} />
+                        <Ionicons name="qr-code-outline" size={18} color={colors.primary} />
                       </View>
                       <View style={styles.notifCopy}>
                         <Text style={styles.notifTitle} numberOfLines={1}>
@@ -494,7 +549,7 @@ export default function PraktikanHomeScreen() {
                 </>
               )}
             </ScrollView>
-          </View>
+          </Animated.View>
         </View>
       </Modal>
     </SafeAreaView>
@@ -1056,6 +1111,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xxl,
     paddingTop: spacing.md,
     paddingBottom: spacing.xxxl,
+    gap: spacing.md,
+  },
+  sheetDragHandle: {
     gap: spacing.md,
   },
   sheetGrabber: {
