@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { Stack } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,7 +7,7 @@ import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import AssistantIllustration from '../role/illustrations/AssistantIllustration';
 import PraktikanIllustration from '../role/illustrations/PraktikanIllustration';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { getAuthErrorMessage, signOut } from '../../services/authService';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import type { UserRole } from '../auth/authTypes';
@@ -14,6 +15,7 @@ import type { UserRole } from '../auth/authTypes';
 type RoleMeta = {
   badge: string;
   label: string;
+  subtitle: string;
   isStaff: boolean;
 };
 
@@ -21,21 +23,25 @@ const ROLE_META: Record<UserRole, RoleMeta> = {
   aslab: {
     badge: 'Aslab',
     label: 'Asisten Laboratorium',
+    subtitle: 'Akses penuh manajemen laboratorium',
     isStaff: true,
   },
   asprak: {
     badge: 'Asprak',
     label: 'Asisten Praktikum',
+    subtitle: 'Pengelolaan sesi & presensi kelas',
     isStaff: true,
   },
   asisten: {
     badge: 'Asisten',
     label: 'Asisten Praktikum',
+    subtitle: 'Pengelolaan sesi & presensi kelas',
     isStaff: true,
   },
   praktikan: {
     badge: 'Praktikan',
     label: 'Mahasiswa Praktikan',
+    subtitle: 'Presensi & jadwal praktikum aktif',
     isStaff: false,
   },
 };
@@ -55,27 +61,30 @@ export default function ProfileScreen() {
   const infoRows: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }[] = [
     { icon: 'person-outline', label: 'Nama lengkap', value: name },
     { icon: 'mail-outline', label: 'Email', value: email },
-    { icon: 'ribbon-outline', label: 'Peran', value: roleMeta?.label ?? 'Belum tersedia' },
   ];
 
   if (authProfile?.role === 'praktikan') {
     if (studentCode) {
-      infoRows.splice(1, 0, { icon: 'card-outline', label: 'NIM', value: studentCode });
+      infoRows.push({ icon: 'card-outline', label: 'NIM', value: studentCode });
     }
   } else if (authProfile?.role === 'asprak' || authProfile?.role === 'asisten') {
     if (studentCode) {
-      infoRows.splice(1, 0, { icon: 'card-outline', label: 'NIM Asisten', value: studentCode });
+      infoRows.push({ icon: 'card-outline', label: 'NIM Asisten', value: studentCode });
     }
     if (authProfile.uid) {
       infoRows.push({ icon: 'key-outline', label: 'UID Akun', value: authProfile.uid });
     }
   } else if (authProfile?.role === 'aslab') {
-    infoRows.splice(1, 0, {
+    infoRows.push({
       icon: 'card-outline',
       label: 'NIM Aslab',
       value: studentCode || 'Belum diisi',
     });
-    infoRows.push({ icon: 'business-outline', label: 'Cakupan akses', value: 'Manajemen Laboratorium' });
+    infoRows.push({
+      icon: 'business-outline',
+      label: 'Cakupan akses',
+      value: 'Manajemen Laboratorium',
+    });
   }
 
   const handleLogout = async () => {
@@ -91,58 +100,81 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.eyebrow}>AKUN</Text>
-          <Text style={styles.headerTitle}>Profil</Text>
-        </View>
-
-        <View style={styles.heroPanel}>
-          <View style={styles.avatar}>
-            {isStaff ? (
-              <AssistantIllustration size={86} />
-            ) : (
-              <PraktikanIllustration size={86} />
-            )}
+        <View style={styles.profileHero}>
+          <View style={styles.avatarRing}>
+            <View style={styles.avatarInner}>
+              {isStaff ? (
+                <AssistantIllustration size={80} />
+              ) : (
+                <PraktikanIllustration size={80} />
+              )}
+            </View>
           </View>
           <Text style={styles.heroName}>{name}</Text>
           <Text style={styles.heroEmail}>{email}</Text>
-          {roleMeta ? (
-            <View style={styles.roleBadge}>
-              <Text style={styles.roleBadgeText}>{roleMeta.badge}</Text>
-            </View>
-          ) : null}
         </View>
 
-        <View style={styles.sectionBlock}>
-          <Text style={styles.sectionTitle}>Detail Akun</Text>
-          <View style={styles.listSurface}>
+        {roleMeta ? (
+          <View style={styles.roleBanner}>
+            <View style={styles.roleIconWrap}>
+              <Ionicons name="ribbon" size={20} color={colors.primary} />
+            </View>
+            <View style={styles.roleCopy}>
+              <Text style={styles.roleTitle}>{roleMeta.label}</Text>
+              <Text style={styles.roleSubtitle} numberOfLines={1}>
+                {roleMeta.subtitle}
+              </Text>
+            </View>
+            <View style={styles.activePill}>
+              <Text style={styles.activePillText}>{roleMeta.badge}</Text>
+            </View>
+          </View>
+        ) : null}
+
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Informasi akun</Text>
+          <View style={styles.capsuleGroup}>
             {infoRows.map((row, index) => (
               <View
                 key={row.label}
-                style={[styles.listRow, index > 0 && styles.listRowBorder]}
+                style={[styles.capsuleRow, index > 0 && styles.capsuleRowBorder]}
               >
-                <View style={styles.rowLeft}>
-                  <View style={styles.rowIcon}>
-                    <Ionicons name={row.icon} size={18} color={colors.primaryDark} />
-                  </View>
-                  <Text style={styles.rowLabel}>{row.label}</Text>
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name={row.icon} size={16} color={colors.primaryDark} />
                 </View>
-                <Text style={styles.rowValue} numberOfLines={2}>{row.value}</Text>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowLabel}>{row.label}</Text>
+                  <Text style={styles.rowValue} numberOfLines={2}>{row.value}</Text>
+                </View>
               </View>
             ))}
           </View>
         </View>
 
         <Pressable
-          style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
+          style={({ pressed }) => [
+            styles.logoutPill,
+            pressed && styles.logoutPillPressed,
+          ]}
           onPress={() => setConfirmLogout(true)}
           disabled={loggingOut}
           accessibilityRole="button"
           accessibilityLabel="Logout"
         >
-          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
-          <Text style={styles.logoutText}>{loggingOut ? 'Keluar...' : 'Logout'}</Text>
+          {({ pressed }) => (
+            <>
+              <Ionicons
+                name="log-out-outline"
+                size={18}
+                color={pressed ? colors.textOnPrimary : colors.danger}
+              />
+              <Text style={[styles.logoutText, pressed && styles.logoutTextPressed]}>
+                {loggingOut ? 'Keluar...' : 'Logout'}
+              </Text>
+            </>
+          )}
         </Pressable>
 
         <Text style={styles.brand}>TandaIU</Text>
@@ -165,153 +197,172 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   scrollContent: {
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xxl,
-    gap: spacing.lg,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.lg,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.xl,
   },
-  header: {
-    gap: 2,
-  },
-  eyebrow: {
-    color: colors.primary,
-    fontFamily: fonts.bold,
-    fontSize: 11,
-    letterSpacing: 1.2,
-  },
-  headerTitle: {
-    color: colors.text,
-    fontFamily: fonts.heading,
-    fontSize: 26,
-  },
-  heroPanel: {
+  profileHero: {
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingVertical: spacing.xl,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    ...shadows.card,
+    gap: 4,
+    paddingTop: spacing.xs,
   },
-  avatar: {
-    width: 96,
-    height: 96,
+  avatarRing: {
+    width: 102,
+    height: 102,
     borderRadius: radius.pill,
+    borderWidth: 3,
+    borderColor: colors.primary,
+    padding: 4,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
+    marginBottom: spacing.sm,
+  },
+  avatarInner: {
+    width: '100%',
+    height: '100%',
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF2F6',
+    alignItems: 'center',
+    justifyContent: 'center',
     overflow: 'hidden',
-    marginBottom: spacing.xs,
   },
   heroName: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.heading,
-    fontSize: 20,
+    fontSize: 24,
+    lineHeight: 30,
+    letterSpacing: -0.4,
     textAlign: 'center',
   },
   heroEmail: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
   },
-  roleBadge: {
-    marginTop: spacing.xs,
+  roleBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 15,
+    borderRadius: 24,
+    backgroundColor: '#FFF7FA',
+    borderWidth: 1.5,
+    borderColor: '#F4B8CE',
+  },
+  roleIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  roleCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  roleTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+  },
+  roleSubtitle: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  activePill: {
     paddingHorizontal: spacing.md,
     paddingVertical: 5,
     borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
   },
-  roleBadgeText: {
+  activePillText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
     fontSize: 12,
   },
-  sectionBlock: {
+  section: {
     gap: spacing.sm,
   },
   sectionTitle: {
-    color: colors.text,
-    fontFamily: fonts.bold,
+    color: colors.ink,
+    fontFamily: fonts.heading,
     fontSize: 16,
+    letterSpacing: -0.2,
+    paddingHorizontal: 4,
   },
-  listSurface: {
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+  capsuleGroup: {
+    borderRadius: 26,
+    backgroundColor: '#FAF6F8',
     overflow: 'hidden',
-    ...shadows.card,
   },
-  listRow: {
-    minHeight: 58,
+  capsuleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: spacing.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
   },
-  listRowBorder: {
+  capsuleRowBorder: {
     borderTopWidth: 1,
-    borderTopColor: colors.border,
+    borderTopColor: 'rgba(43, 18, 32, 0.06)',
   },
-  rowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-  },
-  rowIcon: {
+  rowIconWrap: {
     width: 34,
     height: 34,
-    borderRadius: 10,
+    borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  rowCopy: {
+    flex: 1,
+    gap: 2,
+  },
   rowLabel: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.semiBold,
-    fontSize: 13,
+    fontSize: 12,
   },
   rowValue: {
-    flex: 1,
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
     fontSize: 14,
-    textAlign: 'right',
     fontVariant: ['tabular-nums'],
   },
-  logoutButton: {
-    minHeight: 50,
+  logoutPill: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.dangerBg,
+    borderRadius: radius.pill,
     backgroundColor: colors.dangerBg,
+  },
+  logoutPillPressed: {
+    backgroundColor: colors.danger,
+    transform: [{ scale: 0.97 }],
   },
   logoutText: {
     color: colors.danger,
     fontFamily: fonts.bold,
     fontSize: 15,
   },
-  pressed: {
-    opacity: 0.85,
+  logoutTextPressed: {
+    color: colors.textOnPrimary,
   },
   brand: {
-    color: colors.textMuted,
+    color: colors.inkMuted,
     fontFamily: fonts.brand,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: 'center',
   },
 });
