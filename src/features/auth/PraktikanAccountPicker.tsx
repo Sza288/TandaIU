@@ -82,7 +82,6 @@ export default function PraktikanAccountPicker({
                     {item.semester ? `Semester ${item.semester}` : item.note ?? 'Akun uji'}
                   </Text>
                 </View>
-                <Ionicons name="chevron-forward" size={16} color={colors.primary} />
               </Pressable>
             )}
           />

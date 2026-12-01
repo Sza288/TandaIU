@@ -25,6 +25,12 @@ export const colors = {
   textMuted: '#9CA3AF',
   textOnPrimary: '#FFFFFF',
 
+  ink: '#2B1220',
+  inkSoft: '#6B5560',
+  inkMuted: '#8F7A84',
+  rose300: '#F7B7CE',
+  amber: '#F4B942',
+
   success: '#0E9F6E',
   successBg: '#DCFCE7',
   danger: '#DC2626',
