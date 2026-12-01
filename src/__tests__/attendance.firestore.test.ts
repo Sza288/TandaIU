@@ -280,7 +280,7 @@ describe('attendanceService (Firestore mode)', () => {
       latitude: -7.05,
       longitude: 110.44,
       accuracyMeters: 20,
-    })).resolves.toMatchObject({ ok: false, reason: 'Presensi hanya tersedia saat sesi dibuka.' });
+    })).resolves.toMatchObject({ ok: false, reason: 'Presensi sedang tidak tersedia.' });
 
     const transaction = useTransaction([
       profileSnapshot(),

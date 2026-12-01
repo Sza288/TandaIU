@@ -74,7 +74,7 @@ export function applyCheckIn(
   }
   if (session.status !== 'dibuka') {
     return {
-      result: { ok: false, reason: 'Presensi hanya dapat dilakukan saat sesi dibuka.' },
+      result: { ok: false, reason: 'Presensi sedang tidak tersedia.' },
       attendances,
     };
   }
