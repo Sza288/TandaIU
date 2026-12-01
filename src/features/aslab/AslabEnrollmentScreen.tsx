@@ -3,6 +3,8 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,7 +28,16 @@ import {
   withdrawStudentFromSchedule,
 } from '../../services/aslabService';
 import { confirmAction, DAY_LABELS, goBackOr } from '../crud/crud.utils';
-import { colors, fonts, radius, spacing } from '../../theme';
+import { colors, fonts, radius, shadows, spacing } from '../../theme';
+
+type EnrollmentTab = 'add' | 'enrolled';
+
+function getInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export default function AslabEnrollmentScreen() {
   const router = useRouter();
@@ -35,8 +46,12 @@ export default function AslabEnrollmentScreen() {
   const aslabUid = profile?.role === 'aslab' ? profile.uid : null;
   const scope = useAslabSchedules(aslabUid);
   const courseCatalog = useAslabCourseCatalog(aslabUid);
-  const courseNames = new Map(courseCatalog.data.map((course) => [course.id, course.name]));
+  const courseNames = useMemo(
+    () => new Map(courseCatalog.data.map((course) => [course.id, course.name])),
+    [courseCatalog.data],
+  );
   const [selectedScheduleId, setSelectedScheduleId] = useState('');
+  const [activeTab, setActiveTab] = useState<EnrollmentTab>('add');
   const [classLabelsState, setClassLabelsState] = useState<{
     uid: string;
     data: AslabClassLabel[];
@@ -53,6 +68,22 @@ export default function AslabEnrollmentScreen() {
   const [busyUid, setBusyUid] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const activeSchedules = useMemo(
+    () => scope.schedules.filter((schedule) => {
+      const laboratory = scope.laboratories.find((item) => item.id === schedule.laboratoryId);
+      return laboratory?.isActive !== false
+        && Boolean(laboratory?.courseIds.includes(schedule.courseId));
+    }).sort((a, b) => a.courseId.localeCompare(b.courseId)
+      || a.classId.localeCompare(b.classId)
+      || a.dayOfWeek - b.dayOfWeek
+      || a.startTime.localeCompare(b.startTime)),
+    [scope.laboratories, scope.schedules],
+  );
+
+  const effectiveScheduleId = activeSchedules.some((item) => item.id === selectedScheduleId)
+    ? selectedScheduleId
+    : activeSchedules[0]?.id ?? '';
 
   useFocusEffect(useCallback(() => {
     if (!aslabUid) return undefined;
@@ -73,17 +104,17 @@ export default function AslabEnrollmentScreen() {
 
   useFocusEffect(useCallback(() => {
     let cancelled = false;
-    if (!selectedScheduleId) return undefined;
-    void aslabPraktikanDirectoryReader.readForSchedule(selectedScheduleId)
+    if (!effectiveScheduleId) return undefined;
+    void aslabPraktikanDirectoryReader.readForSchedule(effectiveScheduleId)
       .then((result) => {
         if (!cancelled) {
-          setSetupResult({ scheduleId: selectedScheduleId, refreshKey, setup: result });
+          setSetupResult({ scheduleId: effectiveScheduleId, refreshKey, setup: result });
         }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
           setSetupResult({
-            scheduleId: selectedScheduleId,
+            scheduleId: effectiveScheduleId,
             refreshKey,
             error: getCallableErrorMessage(error),
           });
@@ -92,57 +123,65 @@ export default function AslabEnrollmentScreen() {
     return () => {
       cancelled = true;
     };
-  }, [selectedScheduleId, refreshKey]));
+  }, [effectiveScheduleId, refreshKey]));
 
-  const currentSetupResult = setupResult?.scheduleId === selectedScheduleId
+  const currentSetupResult = setupResult?.scheduleId === effectiveScheduleId
     && setupResult.refreshKey === refreshKey
     ? setupResult
     : null;
   const setup = currentSetupResult?.setup ?? null;
-  const loadingSetup = Boolean(selectedScheduleId) && !currentSetupResult;
+  const loadingSetup = Boolean(effectiveScheduleId) && !currentSetupResult;
   const setupError = currentSetupResult?.error ?? null;
-  const classLabels = aslabUid && classLabelsState?.uid === aslabUid
-    ? classLabelsState.data
-    : [];
-  const classNameById = new Map(classLabels.map((item) => [item.id, item.className]));
-  const classLabelsLoading = Boolean(aslabUid && classLabelsState?.uid !== aslabUid);
+  const classNameById = useMemo(() => {
+    const labels = aslabUid && classLabelsState?.uid === aslabUid
+      ? classLabelsState.data
+      : [];
+    return new Map(labels.map((item) => [item.id, item.className]));
+  }, [aslabUid, classLabelsState]);
   const classLabelsError = aslabUid && classLabelsState?.uid === aslabUid
     ? classLabelsState.error
     : null;
 
-  const activeSchedules = useMemo(
-    () => scope.schedules.filter((schedule) => {
-      const laboratory = scope.laboratories.find((item) => item.id === schedule.laboratoryId);
-      return laboratory?.isActive !== false
-        && Boolean(laboratory?.courseIds.includes(schedule.courseId));
-    }).sort((a, b) => a.courseId.localeCompare(b.courseId)
-      || a.classId.localeCompare(b.classId)
-      || a.dayOfWeek - b.dayOfWeek
-      || a.startTime.localeCompare(b.startTime)),
-    [scope.laboratories, scope.schedules],
+  const enrolledUids = useMemo(
+    () => new Set(
+      setup?.enrollments
+        .filter((enrollment) => enrollment.active && enrollment.enrolled)
+        .map((enrollment) => enrollment.praktikanId) ?? [],
+    ),
+    [setup?.enrollments],
   );
-  const enrolledUids = new Set(
-    setup?.enrollments
-      .filter((enrollment) => enrollment.active && enrollment.enrolled)
-      .map((enrollment) => enrollment.praktikanId) ?? [],
+
+  const normalizedQuery = search.trim().toLocaleLowerCase('id-ID');
+
+  const visibleStudents = useMemo(
+    () => (setup?.students ?? []).filter((student) => (!normalizedQuery
+      || student.name.toLocaleLowerCase('id-ID').includes(normalizedQuery)
+      || student.studentCode.toLocaleLowerCase('id-ID').includes(normalizedQuery))
+      && !enrolledUids.has(student.uid)),
+    [enrolledUids, normalizedQuery, setup?.students],
   );
-  const visibleStudents = (setup?.students ?? []).filter((student) => {
-    const queryText = search.trim().toLocaleLowerCase('id-ID');
-    return (!queryText
-      || student.name.toLocaleLowerCase('id-ID').includes(queryText)
-      || student.studentCode.toLocaleLowerCase('id-ID').includes(queryText))
-      && !enrolledUids.has(student.uid);
-  });
-  const enrolledStudents = setup?.enrollments.filter((enrollment) =>
-    enrollment.active && enrollment.enrolled) ?? [];
+
+  const enrolledStudents = useMemo(
+    () => (setup?.enrollments ?? []).filter((enrollment) => enrollment.active
+      && enrollment.enrolled
+      && (!normalizedQuery
+        || enrollment.name.toLocaleLowerCase('id-ID').includes(normalizedQuery)
+        || enrollment.studentCode.toLocaleLowerCase('id-ID').includes(normalizedQuery))),
+    [normalizedQuery, setup?.enrollments],
+  );
+
+  const totalEnrolledCount = useMemo(
+    () => (setup?.enrollments ?? []).filter((e) => e.active && e.enrolled).length,
+    [setup?.enrollments],
+  );
 
   const addSelectedStudent = async () => {
-    if (!selectedScheduleId || !selectedStudentUid) return;
+    if (!effectiveScheduleId || !selectedStudentUid) return;
     const student = setup?.students.find((item) => item.uid === selectedStudentUid);
     setBusyUid(selectedStudentUid);
     setFeedback(null);
     try {
-      await addStudentToSchedule(selectedScheduleId, selectedStudentUid);
+      await addStudentToSchedule(effectiveScheduleId, selectedStudentUid);
       setFeedback(`${student?.name ?? 'Praktikan'} berhasil ditambahkan ke jadwal.`);
       setSelectedStudentUid('');
       setRefreshKey((current) => current + 1);
@@ -162,7 +201,7 @@ export default function AslabEnrollmentScreen() {
       onConfirm: () => {
         setBusyUid(uid);
         setFeedback(null);
-        void withdrawStudentFromSchedule(selectedScheduleId, uid)
+        void withdrawStudentFromSchedule(effectiveScheduleId, uid)
           .then(() => {
             setFeedback(`Enrollment ${name} telah ditarik dari jadwal ini.`);
             setRefreshKey((current) => current + 1);
@@ -174,198 +213,390 @@ export default function AslabEnrollmentScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
+    <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
         eyebrow="Pengelolaan Aslab"
         title="Enrollment Praktikan"
         onBack={() => goBackOr(router, '/aslab')}
       />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={styles.sectionTitle}>Pilih jadwal praktikum</Text>
-        {scope.loading ? <ActivityIndicator color={colors.primary} /> : null}
-        {courseCatalog.loading ? <ActivityIndicator color={colors.primary} /> : null}
-        {classLabelsLoading ? <ActivityIndicator color={colors.primary} /> : null}
-        {scope.error ? <Text style={styles.error}>{scope.error}</Text> : null}
-        {courseCatalog.error ? <Text style={styles.error}>{courseCatalog.error}</Text> : null}
-        {classLabelsError ? <Text style={styles.error}>{classLabelsError}</Text> : null}
-        {!scope.loading && !scope.error && activeSchedules.length === 0 ? (
-          <Text style={styles.muted}>Belum ada jadwal aktif pada laboratorium dalam scope.</Text>
-        ) : null}
-        <View style={styles.scheduleList}>
-          {activeSchedules.map((schedule) => {
-            const selected = schedule.id === selectedScheduleId;
-            const laboratory = scope.laboratories.find((item) => item.id === schedule.laboratoryId);
-            return (
-              <Pressable
-                key={schedule.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  setSelectedScheduleId(schedule.id);
-                  setSelectedStudentUid('');
-                  setFeedback(null);
-                  setSearch('');
-                }}
-                style={[styles.scheduleOption, selected && styles.scheduleSelected]}
-              >
-                <View style={styles.scheduleCopy}>
-                  <Text style={[styles.course, selected && styles.selectedText]}>
-                    {courseNames.get(schedule.courseId) ?? 'Mata kuliah belum tersedia'}
-                  </Text>
-                  <Text style={[styles.scheduleTitle, selected && styles.selectedText]}>
-                    Kelas {classNameById.get(schedule.classId) || 'belum diketahui'}
-                    {' · '}{DAY_LABELS[schedule.dayOfWeek] ?? 'Hari belum tersedia'}
-                  </Text>
-                  <Text style={styles.muted}>
-                    {schedule.startTime}–{schedule.endTime}
-                    {' · '}{laboratory?.name ?? 'Laboratorium belum tersedia'}
-                  </Text>
-                </View>
-                <Ionicons
-                  name={selected ? 'radio-button-on' : 'radio-button-off'}
-                  size={20}
-                  color={selected ? colors.primary : colors.textMuted}
-                />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
+        <View style={styles.topPanel}>
+          <View style={styles.searchBox}>
+            <Ionicons name="search-outline" size={20} color={colors.primary} />
+            <TextInput
+              accessibilityLabel="Cari praktikan"
+              value={search}
+              onChangeText={setSearch}
+              placeholder="Cari nama atau NIM praktikan..."
+              placeholderTextColor={colors.textMuted}
+              style={styles.searchInput}
+              returnKeyType="search"
+            />
+            {search ? (
+              <Pressable onPress={() => setSearch('')} accessibilityLabel="Hapus pencarian">
+                <Ionicons name="close-circle" size={20} color={colors.textMuted} />
               </Pressable>
-            );
-          })}
-        </View>
-
-        {loadingSetup ? <ActivityIndicator color={colors.primary} /> : null}
-        {setupError ? <Text style={styles.error}>{setupError}</Text> : null}
-        {setup ? (
-          <>
-            <View style={styles.scheduleSummary}>
-              <Text style={styles.sectionTitle}>
-                {courseNames.get(setup.schedule.courseId) ?? 'Mata kuliah belum tersedia'}
-              </Text>
-              <Text style={styles.muted}>
-                Kelas {setup.schedule.className.trim()
-                  || classNameById.get(setup.schedule.classId)
-                  || 'belum diketahui'} · Semester {setup.schedule.semester}
-              </Text>
-              <Text style={styles.muted}>
-                {typeof setup.schedule.dayOfWeek === 'number'
-                  ? DAY_LABELS[setup.schedule.dayOfWeek] ?? 'Hari belum tersedia'
-                  : 'Hari belum tersedia'}
-                {' · '}{setup.schedule.startTime && setup.schedule.endTime
-                  ? `${setup.schedule.startTime}–${setup.schedule.endTime}`
-                  : 'Waktu belum tersedia'}
-                {' · '}{setup.schedule.laboratoryName || 'Laboratorium belum tersedia'}
-              </Text>
-            </View>
-
-            <Text style={styles.sectionTitle}>
-              Peserta terdaftar ({enrolledStudents.length})
-            </Text>
-            {enrolledStudents.length === 0 ? (
-              <Text style={styles.muted}>Belum ada praktikan yang terdaftar pada jadwal ini.</Text>
-            ) : enrolledStudents.map((enrollment) => (
-              <View key={enrollment.id} style={styles.studentRow}>
-                <Ionicons name="checkmark-circle" size={20} color={colors.success} />
-                <View style={styles.studentCopy}>
-                  <Text style={styles.studentName}>{enrollment.name}</Text>
-                  <Text style={styles.muted}>NIM {enrollment.studentCode}</Text>
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Tarik enrollment ${enrollment.name}`}
-                  disabled={busyUid === enrollment.praktikanId}
-                  onPress={() => confirmWithdraw(enrollment.praktikanId, enrollment.name)}
-                  style={styles.withdrawButton}
-                >
-                  {busyUid === enrollment.praktikanId
-                    ? <ActivityIndicator size="small" color={colors.danger} />
-                    : <Text style={styles.withdrawText}>Tarik</Text>}
-                </Pressable>
-              </View>
-            ))}
-
-            <Text style={styles.sectionTitle}>Tambahkan praktikan</Text>
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={18} color={colors.primary} />
-              <TextInput
-                accessibilityLabel="Cari praktikan"
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Cari nama atau NIM"
-                placeholderTextColor={colors.textMuted}
-                style={styles.searchInput}
-              />
-            </View>
-            {setup.students.length === 0 ? (
-              <Text style={styles.muted}>Direktori praktikan belum memiliki mahasiswa untuk semester ini.</Text>
             ) : null}
-            {setup.students.length > 0 && visibleStudents.length === 0 ? (
-              <Text style={styles.muted}>Tidak ada mahasiswa tersedia yang cocok dengan pencarian.</Text>
+          </View>
+
+          <View style={styles.scheduleHeader}>
+            <Text style={styles.stripLabel}>Pilih jadwal</Text>
+            {setup ? (
+              <Text style={styles.semesterPill}>Semester {setup.schedule.semester}</Text>
             ) : null}
-            {visibleStudents.map((student) => {
-              const selected = student.uid === selectedStudentUid;
+          </View>
+
+          {scope.loading ? <ActivityIndicator color={colors.primary} /> : null}
+          {scope.error ? <Text style={styles.error}>{scope.error}</Text> : null}
+          {courseCatalog.error ? <Text style={styles.error}>{courseCatalog.error}</Text> : null}
+          {classLabelsError ? <Text style={styles.error}>{classLabelsError}</Text> : null}
+
+          {!scope.loading && activeSchedules.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.scheduleStrip}
+              keyboardShouldPersistTaps="handled"
+            >
+              {activeSchedules.map((schedule) => {
+                const selected = schedule.id === effectiveScheduleId;
+                const laboratory = scope.laboratories.find((item) => item.id === schedule.laboratoryId);
+                const courseName = courseNames.get(schedule.courseId) ?? schedule.courseId;
+                const className = classNameById.get(schedule.classId);
+                return (
+                  <Pressable
+                    key={schedule.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      setSelectedScheduleId(schedule.id);
+                      setSelectedStudentUid('');
+                      setFeedback(null);
+                    }}
+                    style={[styles.scheduleChip, selected && styles.scheduleChipSelected]}
+                  >
+                    <Text
+                      style={[styles.scheduleChipCourse, selected && styles.scheduleChipTextSelected]}
+                      numberOfLines={1}
+                    >
+                      {courseName}{className ? ` · ${className}` : ''}
+                    </Text>
+                    <Text
+                      style={[styles.scheduleChipMeta, selected && styles.scheduleChipTextSelected]}
+                      numberOfLines={1}
+                    >
+                      {DAY_LABELS[schedule.dayOfWeek] ?? '—'} {schedule.startTime} · {laboratory?.name ?? 'Lab'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+
+          <View style={styles.segmented}>
+            {([
+              { key: 'add', label: `Tambah (${visibleStudents.length})` },
+              { key: 'enrolled', label: `Terdaftar (${totalEnrolledCount})` },
+            ] as const).map((item) => {
+              const active = item.key === activeTab;
               return (
                 <Pressable
-                  key={student.uid}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected }}
-                  onPress={() => setSelectedStudentUid(selected ? '' : student.uid)}
-                  style={[styles.studentOption, selected && styles.studentSelected]}
+                  key={item.key}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: active }}
+                  onPress={() => setActiveTab(item.key)}
+                  style={[styles.segmentBtn, active && styles.segmentBtnActive]}
                 >
-                  <Ionicons
-                    name={selected ? 'radio-button-on' : 'radio-button-off'}
-                    size={20}
-                    color={selected ? colors.primary : colors.textMuted}
-                  />
-                  <View style={styles.studentCopy}>
-                    <Text style={styles.studentName}>{student.name}</Text>
-                    <Text style={styles.muted}>NIM {student.studentCode}</Text>
-                  </View>
+                  <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                    {item.label}
+                  </Text>
                 </Pressable>
               );
             })}
+          </View>
+        </View>
+
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          showsVerticalScrollIndicator={false}
+        >
+          {feedback ? (
+            <View style={styles.feedbackBanner}>
+              <Ionicons name="checkmark-circle-outline" size={18} color={colors.primaryDark} />
+              <Text style={styles.feedback}>{feedback}</Text>
+            </View>
+          ) : null}
+
+          {!scope.loading && !scope.error && activeSchedules.length === 0 ? (
+            <View style={styles.emptyCard}>
+              <Ionicons name="calendar-outline" size={28} color={colors.primary} />
+              <Text style={styles.emptyTitle}>Belum ada jadwal aktif</Text>
+              <Text style={styles.muted}>Tambahkan jadwal pada laboratorium aktif terlebih dahulu.</Text>
+            </View>
+          ) : null}
+
+          {loadingSetup ? <ActivityIndicator color={colors.primary} /> : null}
+          {setupError ? <Text style={styles.error}>{setupError}</Text> : null}
+
+          {setup && activeTab === 'add' ? (
+            <>
+              {setup.students.length === 0 ? (
+                <Text style={styles.muted}>Direktori praktikan belum memiliki mahasiswa untuk semester ini.</Text>
+              ) : null}
+              {setup.students.length > 0 && visibleStudents.length === 0 ? (
+                <Text style={styles.muted}>Tidak ada mahasiswa tersedia yang cocok dengan pencarian.</Text>
+              ) : null}
+              {visibleStudents.map((student) => {
+                const selected = student.uid === selectedStudentUid;
+                return (
+                  <Pressable
+                    key={student.uid}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                    onPress={() => setSelectedStudentUid(selected ? '' : student.uid)}
+                    style={[styles.studentCard, selected && styles.studentCardSelected]}
+                  >
+                    <View style={styles.avatar}>
+                      <Text style={styles.avatarText}>{getInitials(student.name)}</Text>
+                    </View>
+                    <View style={styles.studentCopy}>
+                      <Text style={styles.studentName} numberOfLines={1}>{student.name}</Text>
+                      <Text style={styles.muted}>NIM {student.studentCode}</Text>
+                    </View>
+                    <Ionicons
+                      name={selected ? 'radio-button-on' : 'radio-button-off'}
+                      size={22}
+                      color={selected ? colors.primary : colors.textMuted}
+                    />
+                  </Pressable>
+                );
+              })}
+            </>
+          ) : null}
+
+          {setup && activeTab === 'enrolled' ? (
+            <>
+              {enrolledStudents.length === 0 ? (
+                <View style={styles.emptyCard}>
+                  <Ionicons name="people-outline" size={28} color={colors.primary} />
+                  <Text style={styles.emptyTitle}>
+                    {normalizedQuery ? 'Tidak ditemukan' : 'Belum ada peserta terdaftar'}
+                  </Text>
+                  <Text style={styles.muted}>
+                    {normalizedQuery
+                      ? 'Coba kata kunci nama atau NIM lain.'
+                      : 'Pindah ke tab Tambah untuk mendaftarkan praktikan ke jadwal ini.'}
+                  </Text>
+                </View>
+              ) : enrolledStudents.map((enrollment) => (
+                <View key={enrollment.id} style={styles.studentCard}>
+                  <View style={[styles.avatar, styles.enrolledAvatar]}>
+                    <Ionicons name="checkmark" size={18} color={colors.success} />
+                  </View>
+                  <View style={styles.studentCopy}>
+                    <Text style={styles.studentName} numberOfLines={1}>{enrollment.name}</Text>
+                    <Text style={styles.muted}>NIM {enrollment.studentCode}</Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Tarik enrollment ${enrollment.name}`}
+                    disabled={busyUid === enrollment.praktikanId}
+                    onPress={() => confirmWithdraw(enrollment.praktikanId, enrollment.name)}
+                    style={styles.withdrawButton}
+                  >
+                    {busyUid === enrollment.praktikanId
+                      ? <ActivityIndicator size="small" color={colors.danger} />
+                      : <Text style={styles.withdrawText}>Tarik</Text>}
+                  </Pressable>
+                </View>
+              ))}
+            </>
+          ) : null}
+        </ScrollView>
+
+        {setup && activeTab === 'add' ? (
+          <View style={styles.footerBar}>
             <Pressable
               accessibilityRole="button"
               disabled={!selectedStudentUid || busyUid !== null}
               onPress={() => void addSelectedStudent()}
-              style={[styles.addButton, (!selectedStudentUid || busyUid !== null) && styles.disabled]}
+              style={({ pressed }) => [
+                styles.addButton,
+                (!selectedStudentUid || busyUid !== null) && styles.disabled,
+                pressed && selectedStudentUid && busyUid === null && styles.pressed,
+              ]}
             >
               {busyUid === selectedStudentUid && selectedStudentUid
                 ? <ActivityIndicator color={colors.textOnPrimary} />
                 : <Ionicons name="person-add-outline" size={18} color={colors.textOnPrimary} />}
-              <Text style={styles.addText}>Daftarkan ke jadwal ini</Text>
+              <Text style={styles.addText}>Daftarkan ke Jadwal Ini</Text>
             </Pressable>
-          </>
+          </View>
         ) : null}
-        {feedback ? <Text style={styles.feedback}>{feedback}</Text> : null}
-      </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md },
-  sectionTitle: { marginTop: spacing.sm, color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
-  scheduleList: { gap: spacing.sm },
-  scheduleOption: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
-  scheduleSelected: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
-  scheduleCopy: { flex: 1, gap: 3 },
-  course: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
-  scheduleTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
-  selectedText: { color: colors.primaryDark },
-  scheduleSummary: { padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.primarySofter },
-  studentRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, borderBottomWidth: 1, borderColor: colors.border },
-  studentOption: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.sm, borderRadius: radius.sm },
-  studentSelected: { backgroundColor: colors.primarySofter },
+  flex: { flex: 1 },
+  topPanel: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.xs,
+    paddingBottom: spacing.md,
+    gap: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.background,
+  },
+  searchBox: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    ...shadows.card,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 44,
+    color: colors.text,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+  },
+  scheduleHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stripLabel: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 12 },
+  semesterPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    overflow: 'hidden',
+  },
+  scheduleStrip: { gap: spacing.sm, paddingVertical: 2 },
+  scheduleChip: {
+    maxWidth: 220,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+    gap: 2,
+  },
+  scheduleChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  scheduleChipCourse: { color: colors.text, fontFamily: fonts.bold, fontSize: 13 },
+  scheduleChipMeta: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 11 },
+  scheduleChipTextSelected: { color: colors.textOnPrimary },
+  segmented: {
+    flexDirection: 'row',
+    backgroundColor: colors.primarySofter,
+    borderRadius: radius.pill,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnActive: { backgroundColor: colors.primary },
+  segmentText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  segmentTextActive: { color: colors.textOnPrimary },
+  listContent: { padding: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.sm },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySofter,
+  },
+  studentCard: {
+    minHeight: 64,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    ...shadows.card,
+  },
+  studentCardSelected: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
+  avatar: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySofter,
+  },
+  enrolledAvatar: { backgroundColor: colors.successBg },
+  avatarText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
   studentCopy: { flex: 1, gap: 2 },
-  studentName: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 14 },
+  studentName: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
   muted: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 },
-  searchBox: { minHeight: 46, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, borderRadius: radius.md, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
-  searchInput: { flex: 1, minHeight: 44, color: colors.text, fontFamily: fonts.regular, fontSize: 14 },
-  withdrawButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, backgroundColor: colors.dangerBg },
+  withdrawButton: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerBg,
+  },
   withdrawText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 12 },
-  addButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderRadius: radius.md, backgroundColor: colors.primary },
-  addText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
-  disabled: { opacity: 0.55 },
-  feedback: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  footerBar: {
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  addButton: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    ...shadows.floating,
+  },
+  addText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 14 },
+  emptyCard: {
+    alignItems: 'center',
+    gap: spacing.xs,
+    padding: spacing.xl,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
+  pressed: { opacity: 0.85 },
+  disabled: { opacity: 0.5 },
+  feedback: { flex: 1, color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
   error: { color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13, lineHeight: 19 },
 });

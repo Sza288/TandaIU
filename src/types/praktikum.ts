@@ -77,6 +77,47 @@ export type SessionInput = {
   scheduleId?: string;
 };
 
+export type LaboratoryMemberRole = 'praktikan' | 'asprak';
+
+export type LaboratoryMember = {
+  id: string; // `${laboratoryId}_${uid}`
+  uid: string;
+  role: LaboratoryMemberRole;
+  laboratoryId: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type AsprakAssignment = {
+  id: string; // `${laboratoryId}_${uid}`
+  uid: string;
+  laboratoryId: string;
+  classIds: string[];
+  scheduleIds: string[];
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ImportRowStatus = 'pending' | 'valid' | 'invalid' | 'accepted' | 'rejected';
+
+export type PraktikanImportRow = {
+  studentCode: string;
+  name: string;
+  email: string;
+  semester: number;
+  laboratoryId: string;
+};
+
+export type AsprakImportRow = {
+  email: string;
+  name: string;
+  semesterParity: 'ganjil' | 'genap';
+  laboratoryId: string;
+  classId: string;
+};
+
 export const LABORATORY_LIMITS = {
   minRadius: 1,
   maxRadius: 500,
@@ -93,4 +134,8 @@ export const COLLECTIONS = {
   schedules: "schedules",
   sessions: "sessions",
   laboratories: "laboratories",
+  laboratoryMembers: "laboratoryMembers",
+  asprakAssignments: "asprakAssignments",
+  studentDirectory: "studentDirectory",
+  asprakDirectory: "asprakDirectory",
 } as const;

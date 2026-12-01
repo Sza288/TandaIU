@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
-import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
@@ -9,20 +9,75 @@ import PraktikanIllustration from '../role/illustrations/PraktikanIllustration';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { getAuthErrorMessage, signOut } from '../../services/authService';
 import { useAuthSession } from '../auth/AuthSessionContext';
+import type { UserRole } from '../auth/authTypes';
+
+type RoleMeta = {
+  badge: string;
+  label: string;
+  isStaff: boolean;
+};
+
+const ROLE_META: Record<UserRole, RoleMeta> = {
+  aslab: {
+    badge: 'Aslab',
+    label: 'Asisten Laboratorium',
+    isStaff: true,
+  },
+  asprak: {
+    badge: 'Asprak',
+    label: 'Asisten Praktikum',
+    isStaff: true,
+  },
+  asisten: {
+    badge: 'Asisten',
+    label: 'Asisten Praktikum',
+    isStaff: true,
+  },
+  praktikan: {
+    badge: 'Praktikan',
+    label: 'Mahasiswa Praktikan',
+    isStaff: false,
+  },
+};
 
 export default function ProfileScreen() {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const session = useAuthSession();
   const authProfile = session?.status === 'authenticated' ? session.profile : null;
-  const isAssistant = authProfile?.role === 'asisten';
-  const name = authProfile?.name ?? 'Belum tersedia';
-  const code = authProfile?.studentCode ?? 'Belum tersedia';
-  const role = authProfile?.role === 'asisten'
-    ? 'Asisten'
-    : authProfile?.role === 'praktikan'
-      ? 'Praktikan'
-      : 'Belum tersedia';
+
+  const roleMeta = authProfile?.role ? ROLE_META[authProfile.role] : null;
+  const isStaff = roleMeta?.isStaff ?? false;
+  const name = authProfile?.name?.trim() || 'Pengguna';
+  const email = authProfile?.email?.trim() || '—';
+  const studentCode = authProfile?.studentCode?.trim();
+
+  const infoRows: { icon: keyof typeof Ionicons.glyphMap; label: string; value: string }[] = [
+    { icon: 'person-outline', label: 'Nama lengkap', value: name },
+    { icon: 'mail-outline', label: 'Email', value: email },
+    { icon: 'ribbon-outline', label: 'Peran', value: roleMeta?.label ?? 'Belum tersedia' },
+  ];
+
+  if (authProfile?.role === 'praktikan') {
+    if (studentCode) {
+      infoRows.splice(1, 0, { icon: 'card-outline', label: 'NIM', value: studentCode });
+    }
+  } else if (authProfile?.role === 'asprak' || authProfile?.role === 'asisten') {
+    if (studentCode) {
+      infoRows.splice(1, 0, { icon: 'card-outline', label: 'NIM Asisten', value: studentCode });
+    }
+    if (authProfile.uid) {
+      infoRows.push({ icon: 'key-outline', label: 'UID Akun', value: authProfile.uid });
+    }
+  } else if (authProfile?.role === 'aslab') {
+    infoRows.splice(1, 0, {
+      icon: 'card-outline',
+      label: 'NIM Aslab',
+      value: studentCode || 'Belum diisi',
+    });
+    infoRows.push({ icon: 'business-outline', label: 'Cakupan akses', value: 'Manajemen Laboratorium' });
+  }
+
   const handleLogout = async () => {
     setConfirmLogout(false);
     setLoggingOut(true);
@@ -36,46 +91,63 @@ export default function ProfileScreen() {
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <View style={styles.header}>
-        <Text style={styles.eyebrow}>AKUN</Text>
-        <Text style={styles.headerTitle}>Profil</Text>
-      </View>
-      <View style={styles.content}>
-        <View style={styles.identityCard}>
+      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <View style={styles.header}>
+          <Text style={styles.eyebrow}>AKUN</Text>
+          <Text style={styles.headerTitle}>Profil</Text>
+        </View>
+
+        <View style={styles.heroPanel}>
           <View style={styles.avatar}>
-            {isAssistant ? (
-              <AssistantIllustration size={96} />
+            {isStaff ? (
+              <AssistantIllustration size={86} />
             ) : (
-              <PraktikanIllustration size={96} />
+              <PraktikanIllustration size={86} />
             )}
           </View>
-          <Text style={styles.sectionTitle}>Informasi Identitas</Text>
-          <View style={styles.identityDetails}>
-            <ProfileRow icon="person-outline" label="Nama" value={name} />
-            <ProfileRow
-              icon="card-outline"
-              label={isAssistant ? 'NIM Asisten' : 'NIM Praktikan'}
-              value={code}
-            />
-            <ProfileRow icon="mail-outline" label="Email" value={authProfile?.email ?? 'Belum tersedia'} />
-            <ProfileRow icon="ribbon-outline" label="Peran" value={role} />
+          <Text style={styles.heroName}>{name}</Text>
+          <Text style={styles.heroEmail}>{email}</Text>
+          {roleMeta ? (
+            <View style={styles.roleBadge}>
+              <Text style={styles.roleBadgeText}>{roleMeta.badge}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        <View style={styles.sectionBlock}>
+          <Text style={styles.sectionTitle}>Detail Akun</Text>
+          <View style={styles.listSurface}>
+            {infoRows.map((row, index) => (
+              <View
+                key={row.label}
+                style={[styles.listRow, index > 0 && styles.listRowBorder]}
+              >
+                <View style={styles.rowLeft}>
+                  <View style={styles.rowIcon}>
+                    <Ionicons name={row.icon} size={18} color={colors.primaryDark} />
+                  </View>
+                  <Text style={styles.rowLabel}>{row.label}</Text>
+                </View>
+                <Text style={styles.rowValue} numberOfLines={2}>{row.value}</Text>
+              </View>
+            ))}
           </View>
         </View>
 
-        <TouchableOpacity
-          style={styles.switchButton}
+        <Pressable
+          style={({ pressed }) => [styles.logoutButton, pressed && styles.pressed]}
           onPress={() => setConfirmLogout(true)}
           disabled={loggingOut}
-          activeOpacity={0.8}
           accessibilityRole="button"
           accessibilityLabel="Logout"
         >
-          <Ionicons name="log-out-outline" size={20} color={colors.primaryDark} />
-          <Text style={styles.switchText}>{loggingOut ? 'Keluar...' : 'Logout'}</Text>
-          <Ionicons name="chevron-forward" size={18} color={colors.primaryDark} />
-        </TouchableOpacity>
-      </View>
-      <Text style={styles.brand}>TandaIU</Text>
+          <Ionicons name="log-out-outline" size={20} color={colors.danger} />
+          <Text style={styles.logoutText}>{loggingOut ? 'Keluar...' : 'Logout'}</Text>
+        </Pressable>
+
+        <Text style={styles.brand}>TandaIU</Text>
+      </ScrollView>
+
       <BottomNav />
       <ConfirmationModal
         visible={confirmLogout}
@@ -90,140 +162,156 @@ export default function ProfileScreen() {
   );
 }
 
-function ProfileRow({
-  icon,
-  label,
-  value,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  value: string;
-}) {
-  return (
-    <View style={styles.detailRow}>
-      <View style={styles.detailIcon}>
-        <Ionicons name={icon} size={18} color={colors.primaryDark} />
-      </View>
-      <View style={styles.detailCopy}>
-        <Text style={styles.detailLabel}>{label}</Text>
-        <Text style={styles.detailValue}>{value}</Text>
-      </View>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.background,
   },
+  scrollContent: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxl,
+    gap: spacing.lg,
+  },
   header: {
-    alignItems: 'center',
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
+    gap: 2,
   },
   eyebrow: {
     color: colors.primary,
     fontFamily: fonts.bold,
-    fontSize: 10,
+    fontSize: 11,
     letterSpacing: 1.2,
   },
   headerTitle: {
-    marginTop: spacing.xs,
-    color: colors.primaryDeep,
+    color: colors.text,
     fontFamily: fonts.heading,
-    fontSize: 24,
+    fontSize: 26,
   },
-  content: {
-    flex: 1,
-    gap: spacing.lg,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.md,
-  },
-  identityCard: {
-    alignItems: 'stretch',
-    gap: spacing.md,
-    padding: spacing.lg,
+  heroPanel: {
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
     borderRadius: radius.lg,
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
-    backgroundColor: colors.surface,
     ...shadows.card,
   },
   avatar: {
-    width: 112,
-    height: 112,
-    alignSelf: 'center',
+    width: 96,
+    height: 96,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.primarySoft,
     overflow: 'hidden',
+    marginBottom: spacing.xs,
   },
-  identityDetails: {
+  heroName: {
+    color: colors.text,
+    fontFamily: fonts.heading,
+    fontSize: 20,
+    textAlign: 'center',
+  },
+  heroEmail: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  roleBadge: {
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  roleBadgeText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+  sectionBlock: {
     gap: spacing.sm,
   },
   sectionTitle: {
     color: colors.text,
-    fontFamily: fonts.heading,
+    fontFamily: fonts.bold,
     fontSize: 16,
   },
-  detailRow: {
+  listSurface: {
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+    ...shadows.card,
+  },
+  listRow: {
+    minHeight: 58,
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.xs,
-    paddingVertical: 2,
-  },
-  detailIcon: {
-    width: 20,
-    height: 20,
-    borderRadius: radius.sm,
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySofter,
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
   },
-  detailCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
+  listRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
-  detailLabel: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-  },
-  detailValue: {
-    color: colors.text,
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
-    lineHeight: 16,
-    flexWrap: 'wrap',
-  },
-  switchButton: {
-    minHeight: 50,
+  rowLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
   },
-  switchText: {
-    flex: 1,
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
+  rowIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowLabel: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
     fontSize: 13,
   },
+  rowValue: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  logoutButton: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.dangerBg,
+    backgroundColor: colors.dangerBg,
+  },
+  logoutText: {
+    color: colors.danger,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+  },
+  pressed: {
+    opacity: 0.85,
+  },
   brand: {
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
-    color: colors.primaryDark,
+    color: colors.textMuted,
     fontFamily: fonts.brand,
-    fontSize: 20,
+    fontSize: 14,
     textAlign: 'center',
   },
 });
