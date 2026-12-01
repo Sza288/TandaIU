@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -26,6 +26,10 @@ import { deriveOpenSessions } from './praktikan.utils';
 import NotificationStatusBanner from '../notification/NotificationStatusBanner';
 
 export default function PraktikanHomeScreen() {
+  const params = useLocalSearchParams<{ attendanceFeedback?: string | string[] }>();
+  const attendanceFeedback = Array.isArray(params.attendanceFeedback)
+    ? params.attendanceFeedback[0]
+    : params.attendanceFeedback;
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
@@ -77,6 +81,12 @@ export default function PraktikanHomeScreen() {
       >
         <View style={styles.body}>
           <NotificationStatusBanner />
+          {attendanceFeedback ? (
+            <View style={styles.attendanceFeedback} accessibilityLiveRegion="polite">
+              <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+              <Text style={styles.attendanceFeedbackText}>{attendanceFeedback}</Text>
+            </View>
+          ) : null}
           {activePraktikan ? (
             <View style={styles.identityCard}>
               <View style={styles.avatar}>
@@ -420,6 +430,21 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surface,
     ...shadows.card,
+  },
+  attendanceFeedback: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.successBg,
+  },
+  attendanceFeedbackText: {
+    flex: 1,
+    color: colors.success,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+    lineHeight: 19,
   },
   avatar: {
     width: 48,
