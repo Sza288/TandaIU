@@ -4,10 +4,14 @@ import {
   SCHEDULE_TRIGGER_FIELDS,
   changedScheduleFields,
   collectEnrollmentUids,
+  collectFineRecipientUid,
+  collectPaymentRecipientUid,
   collectPermitRecipientUid,
   collectScheduleRecipientUids,
   describeScheduleChanges,
+  getPaymentNotificationEvent,
   getPermitResultStatus,
+  isFineCreatedChange,
   isPermitResultChange,
   isScheduleChangedTrigger,
   isSessionOpenedChange,
@@ -86,4 +90,59 @@ test('penerima izin hanya studentId', () => {
   assert.equal(collectPermitRecipientUid({ studentId: 'u9', praktikanId: 'u1' }), 'u9');
   assert.equal(collectPermitRecipientUid({ studentId: '  ' }), null);
   assert.equal(collectPermitRecipientUid({ studentId: 123 }), null);
+});
+
+test('predikat dan penerima fine_created hanya saat dokumen dibuat dan dari fines.uid', () => {
+  assert.equal(isFineCreatedChange({ before: null, after: { uid: 'u1', status: 'unpaid' } }), true);
+  assert.equal(
+    isFineCreatedChange({ before: { status: 'unpaid' }, after: { uid: 'u1', status: 'paid' } }),
+    false,
+  );
+  assert.equal(collectFineRecipientUid({ uid: 'u1', praktikanId: 'u2' }), 'u1');
+  assert.equal(collectFineRecipientUid({ uid: '  ' }), null);
+});
+
+test('predikat dan penerima perubahan payments.status mencegah duplikat dan status terminal mundur', () => {
+  assert.equal(
+    getPaymentNotificationEvent({ before: null, after: { status: 'pending' } }),
+    'payment_action_required',
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'pending' }, after: { status: 'pending' } }),
+    null,
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'pending' }, after: { status: 'success' } }),
+    'payment_success',
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'success' }, after: { status: 'success' } }),
+    null,
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'pending' }, after: { status: 'failed' } }),
+    'payment_failed',
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'pending' }, after: { status: 'expired' } }),
+    'payment_failed',
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'failed' }, after: { status: 'failed' } }),
+    null,
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'failed' }, after: { status: 'expired' } }),
+    null,
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'success' }, after: { status: 'failed' } }),
+    null,
+  );
+  assert.equal(
+    getPaymentNotificationEvent({ before: { status: 'pending' }, after: { status: 'cancelled' } }),
+    null,
+  );
+  assert.equal(collectPaymentRecipientUid({ uid: 'u5', clientUid: 'u9' }), 'u5');
+  assert.equal(collectPaymentRecipientUid({ uid: '' }), null);
 });
