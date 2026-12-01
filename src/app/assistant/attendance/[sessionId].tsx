@@ -16,6 +16,8 @@ import {
   isAsprakAuthorizedForSession,
   resolveAttendanceRosterSubscription,
 } from '../../../features/assistant/attendanceMonitoring';
+import { getMockFineSummaryForSession } from '../../../features/assistant/fineDetail';
+import FineDetailPanel from '../../../features/assistant/FineDetailPanel';
 import SessionAttendanceMonitor from '../../../features/assistant/SessionAttendanceMonitor';
 import AttendanceSummary from '../../../components/AttendanceSummary';
 import ConfirmationModal from '../../../components/ConfirmationModal';
@@ -70,6 +72,11 @@ export default function AssistantAttendanceDetailScreen() {
     scheduleId: session?.scheduleId ?? null,
     subscribeToRoster: rosterSubscription,
   });
+
+  const finePreview = getMockFineSummaryForSession(session?.id ?? sessionId ?? '');
+  const fineParticipant = monitoring.items.find(
+    (item) => item.praktikanId === finePreview?.uid,
+  );
 
   useEffect(() => {
     if (!sessionId) return;
@@ -309,6 +316,16 @@ export default function AssistantAttendanceDetailScreen() {
                   setCancelReason('');
                 }
                 : undefined}
+            />
+
+            {/* TODO Fase 2: ganti fixture mock FineSummary dengan subscription tagihan nyata (Olivia). */}
+            <FineDetailPanel
+              sessionId={session.id}
+              sessionLabel={`Kelas ${session.className} · ${session.practicumName}`}
+              participantName={fineParticipant?.praktikanName ?? finePreview?.uid ?? ''}
+              fine={finePreview}
+              lateStatus={fineParticipant?.attendance?.lateStatus}
+              graceDeadlineAt={fineParticipant?.attendance?.graceDeadlineAt}
             />
 
             <AttendanceSummary
