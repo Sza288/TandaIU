@@ -1,9 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Image } from 'expo-image';
 import { router, Stack, useFocusEffect, type Href } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,14 +14,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import BottomNav from '../../components/BottomNav';
+import DashboardHeroCard from '../../components/DashboardHeroCard';
 import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
 import { useAslabDashboard } from '../../hooks/useAslabDashboard';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import { getAslabDashboardStats, getCallableErrorMessage } from '../../services/aslabService';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import type { LaboratoryDoc, SessionDoc } from '../../types/praktikum';
 
 type Stats = { laboratoryCount: number; studentCount: number };
+type OverviewTab = 'sessions' | 'labs';
 
 function sessionDate(value: string) {
   const date = new Date(value);
@@ -43,6 +45,8 @@ export default function AslabHomeScreen() {
   const dashboard = useAslabDashboard(profile?.role === 'aslab' ? profile.uid : null);
   const courseCatalog = useAslabCourseCatalog(profile?.role === 'aslab' ? profile.uid : null);
   const [selectedCourseId, setSelectedCourseId] = useState('');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>('sessions');
   const [stats, setStats] = useState<Stats | null>(null);
   const [statsError, setStatsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -64,6 +68,12 @@ export default function AslabHomeScreen() {
         && session.status === 'dibuka')
       .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
     [dashboard.sessions, selectedCourseId, visibleLabIds],
+  );
+  const visibleSchedules = useMemo(
+    () => dashboard.schedules.filter((schedule) =>
+      visibleLabIds.has(schedule.laboratoryId ?? '')
+      && (!selectedCourseId || schedule.courseId === selectedCourseId)),
+    [dashboard.schedules, selectedCourseId, visibleLabIds],
   );
   const statsScopeKey = JSON.stringify({
     laboratories: dashboard.laboratories
@@ -108,6 +118,15 @@ export default function AslabHomeScreen() {
     setRefreshing(false);
   };
 
+  const openFilterSheet = () => {
+    setFilterSheetOpen(true);
+  };
+
+  const selectCourseFilter = (courseId: string) => {
+    setSelectedCourseId(courseId);
+    setFilterSheetOpen(false);
+  };
+
   const displayName = profile?.name?.trim() || 'Aslab';
   const activeCourseLabel = selectedCourseId
     ? courseCatalog.data.find((c) => c.id === selectedCourseId)?.name ?? 'Mata kuliah terpilih'
@@ -117,211 +136,401 @@ export default function AslabHomeScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <View style={styles.topBar}>
-        <View style={styles.topBarLeft}>
-          <Image
-            source={require('../../../assets/images/icon.png')}
-            style={styles.logo}
-            contentFit="contain"
-          />
-          <Text style={styles.greeting} numberOfLines={1}>Halo, {displayName}</Text>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Buka profil"
-          onPress={() => router.replace('/profile' as Href)}
-          style={({ pressed }) => [styles.avatarButton, pressed && styles.pressed]}
-        >
-          <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
-        </Pressable>
-      </View>
-
-      <View style={styles.tabBarWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.tabBarContent}
-        >
-          <CourseTab
-            label="Semua"
-            selected={!selectedCourseId}
-            onPress={() => setSelectedCourseId('')}
-          />
-          {courseCatalog.data.map((course) => (
-            <CourseTab
-              key={course.id}
-              label={course.name}
-              selected={selectedCourseId === course.id}
-              onPress={() => setSelectedCourseId(course.id)}
-            />
-          ))}
-        </ScrollView>
-      </View>
-
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
       >
+        <View style={styles.topRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Buka profil"
+            onPress={() => router.replace('/profile' as Href)}
+            style={({ pressed }) => [
+              styles.avatarButton,
+              pressed && styles.avatarButtonPressed,
+            ]}
+          >
+            {({ pressed }) => (
+              <Text style={[styles.avatarText, pressed && styles.avatarTextPressed]}>
+                {getInitials(displayName)}
+              </Text>
+            )}
+          </Pressable>
+          <Text style={styles.greeting} numberOfLines={1}>Halo, {displayName}</Text>
+        </View>
+
+        <View style={styles.filterBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Filter mata kuliah"
+            onPress={openFilterSheet}
+            style={({ pressed }) => [
+              styles.filterTrigger,
+              selectedCourseId ? styles.filterTriggerActive : null,
+              pressed && styles.filterTriggerPressed,
+            ]}
+          >
+            {({ pressed }) => (
+              <>
+                <Ionicons
+                  name="options-outline"
+                  size={16}
+                  color={pressed ? colors.textOnPrimary : selectedCourseId ? colors.primaryDark : colors.inkSoft}
+                />
+                <Text
+                  style={[
+                    styles.filterTriggerText,
+                    selectedCourseId ? styles.filterTriggerTextActive : null,
+                    pressed && styles.filterTriggerTextPressed,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {activeCourseLabel}
+                </Text>
+                <Ionicons
+                  name="chevron-down"
+                  size={15}
+                  color={pressed ? colors.textOnPrimary : selectedCourseId ? colors.primaryDark : colors.inkSoft}
+                />
+              </>
+            )}
+          </Pressable>
+
+          {selectedCourseId ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Reset filter mata kuliah"
+              onPress={() => setSelectedCourseId('')}
+              style={({ pressed }) => [
+                styles.resetPill,
+                pressed && styles.resetPillPressed,
+              ]}
+            >
+              {({ pressed }) => (
+                <Text style={[styles.resetPillText, pressed && styles.resetPillTextPressed]}>
+                  Reset
+                </Text>
+              )}
+            </Pressable>
+          ) : null}
+        </View>
+
         {courseCatalog.error ? <Text style={styles.error}>{courseCatalog.error}</Text> : null}
 
-        <View style={styles.summaryPanel}>
-          <View style={styles.summaryTop}>
-            <View style={styles.summaryPrimary}>
-              <Text style={styles.summaryEyebrow}>{activeCourseLabel}</Text>
-              <View style={styles.displayRow}>
-                <Text style={styles.displayNumber}>
-                  {!dashboard.error && stats ? String(stats.studentCount) : '—'}
-                </Text>
-                <Text style={styles.displayUnit}>praktikan aktif</Text>
-              </View>
-            </View>
-            <View style={[
-              styles.liveIndicator,
-              activeSessions.length > 0 ? styles.liveIndicatorOn : styles.liveIndicatorOff,
-            ]}>
-              <Text style={[
-                styles.liveIndicatorText,
-                activeSessions.length > 0 ? styles.liveTextOn : styles.liveTextOff,
-              ]}>
-                {activeSessions.length} dibuka
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.panelDivider} />
-
-          <View style={styles.statRow}>
-            <View style={styles.statCell}>
-              <Text style={styles.statCellValue}>
-                {!dashboard.error && stats ? String(stats.laboratoryCount) : '—'}
-              </Text>
-              <Text style={styles.statCellLabel}>Laboratorium</Text>
-            </View>
-            <View style={styles.statVerticalDivider} />
-            <View style={styles.statCell}>
-              <Text style={styles.statCellValue}>{String(courseCatalog.data.length)}</Text>
-              <Text style={styles.statCellLabel}>Mata Kuliah</Text>
-            </View>
-            <View style={styles.statVerticalDivider} />
-            <View style={styles.statCell}>
-              <Text style={styles.statCellValue}>{String(visibleLabs.filter((l) => l.isActive).length)}</Text>
-              <Text style={styles.statCellLabel}>Lab Aktif</Text>
-            </View>
-          </View>
+        <View style={styles.iconStripRow}>
+          <QuickIconAction
+            icon="people-outline"
+            label="Distribusi"
+            onPress={() => router.push('/aslab/manage/laboratory-members' as Href)}
+          />
+          <QuickIconAction
+            icon="business-outline"
+            label="Data Lab"
+            onPress={() => router.push('/aslab/laboratories' as Href)}
+          />
+          <QuickIconAction
+            icon="calendar-outline"
+            label="Enrollment"
+            onPress={() => router.push('/aslab/enrollments' as Href)}
+          />
+          <QuickIconAction
+            icon="swap-horizontal-outline"
+            label="Transfer"
+            onPress={() => router.push('/aslab/manage/laboratory-member-transfer' as Href)}
+          />
         </View>
+
+        <DashboardHeroCard
+          eyebrow="Praktikan aktif"
+          primaryValue={!dashboard.error && stats ? String(stats.studentCount) : '—'}
+          unit="mahasiswa"
+          icon="school-outline"
+          stats={[
+            {
+              label: 'Laboratorium',
+              value: !dashboard.error && stats ? String(stats.laboratoryCount) : '—',
+              icon: 'business-outline',
+            },
+            {
+              label: 'Jadwal',
+              value: String(visibleSchedules.length),
+              icon: 'calendar-outline',
+            },
+            {
+              label: 'Sesi dibuka',
+              value: String(activeSessions.length),
+              icon: 'time-outline',
+            },
+          ]}
+        />
 
         {statsError ? <Text style={styles.error}>{statsError}</Text> : null}
         {dashboard.loading ? <ActivityIndicator color={colors.primary} /> : null}
         {dashboard.error ? <Text style={styles.error}>{dashboard.error}</Text> : null}
 
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Kelola</Text>
-          <Pressable
-            accessibilityRole="button"
-            onPress={() => router.push('/aslab/manage/laboratory-members' as Href)}
-            style={({ pressed }) => [styles.primaryActionBar, pressed && styles.pressed]}
-          >
-            <View style={styles.primaryActionIcon}>
-              <Ionicons name="people-outline" size={20} color={colors.textOnPrimary} />
-            </View>
-            <View style={styles.actionCopy}>
-              <Text style={styles.primaryActionTitle}>Distribusi Anggota</Text>
-              <Text style={styles.primaryActionSub}>Tambah, impor Excel/CSV, & transfer lab</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.textOnPrimary} />
-          </Pressable>
-
-          <View style={styles.secondaryActionRow}>
+        <View style={styles.overviewSection}>
+          <View style={styles.folderTabRow}>
             <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/aslab/laboratories' as Href)}
-              style={({ pressed }) => [styles.secondaryActionBox, pressed && styles.pressed]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: overviewTab === 'sessions' }}
+              onPress={() => setOverviewTab('sessions')}
+              style={({ pressed }) => [
+                styles.folderTab,
+                overviewTab === 'sessions' && styles.folderTabActive,
+                pressed && overviewTab !== 'sessions' && styles.folderTabPressed,
+              ]}
             >
-              <View style={styles.secondaryActionIcon}>
-                <Ionicons name="business-outline" size={19} color={colors.primaryDark} />
+              <View style={styles.folderTabLabelRow}>
+                <Text
+                  style={[
+                    styles.folderTabText,
+                    overviewTab === 'sessions' && styles.folderTabTextActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  Sesi berlangsung
+                </Text>
+                <View style={[
+                  styles.folderCountPill,
+                  overviewTab === 'sessions' && styles.folderCountPillActive,
+                ]}>
+                  <Text style={[
+                    styles.folderCountText,
+                    overviewTab === 'sessions' && styles.folderCountTextActive,
+                  ]}>
+                    {activeSessions.length}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.secondaryActionTitle}>Data Lab</Text>
-              <Text style={styles.secondaryActionSub}>Ruang & toleransi</Text>
+              {overviewTab === 'sessions' ? <View style={styles.folderIndicator} /> : null}
             </Pressable>
+
             <Pressable
-              accessibilityRole="button"
-              onPress={() => router.push('/aslab/enrollments' as Href)}
-              style={({ pressed }) => [styles.secondaryActionBox, pressed && styles.pressed]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: overviewTab === 'labs' }}
+              onPress={() => setOverviewTab('labs')}
+              style={({ pressed }) => [
+                styles.folderTab,
+                overviewTab === 'labs' && styles.folderTabActive,
+                pressed && overviewTab !== 'labs' && styles.folderTabPressed,
+              ]}
             >
-              <View style={styles.secondaryActionIcon}>
-                <Ionicons name="calendar-outline" size={19} color={colors.primaryDark} />
+              <View style={styles.folderTabLabelRow}>
+                <Text
+                  style={[
+                    styles.folderTabText,
+                    overviewTab === 'labs' && styles.folderTabTextActive,
+                  ]}
+                  numberOfLines={1}
+                >
+                  Lab tersedia
+                </Text>
+                <View style={[
+                  styles.folderCountPill,
+                  overviewTab === 'labs' && styles.folderCountPillActive,
+                ]}>
+                  <Text style={[
+                    styles.folderCountText,
+                    overviewTab === 'labs' && styles.folderCountTextActive,
+                  ]}>
+                    {visibleLabs.length}
+                  </Text>
+                </View>
               </View>
-              <Text style={styles.secondaryActionTitle}>Enrollment</Text>
-              <Text style={styles.secondaryActionSub}>Peserta jadwal</Text>
-            </Pressable>
-          </View>
-        </View>
-
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Laboratorium Tersedia</Text>
-            <Text style={styles.sectionCount}>{visibleLabs.length} ruang</Text>
-          </View>
-
-          {!dashboard.loading && !dashboard.error && visibleLabs.length === 0 ? (
-            <View style={styles.emptyFlat}>
-              <Text style={styles.emptyTitle}>
-                {dashboard.laboratories.length === 0
-                  ? 'Belum ada laboratorium tersedia'
-                  : 'Tidak ada laboratorium untuk mata kuliah ini'}
-              </Text>
-              <Text style={styles.muted}>
-                {dashboard.laboratories.length === 0
-                  ? 'Tambahkan laboratorium melalui menu Data Lab.'
-                  : 'Pilih tab mata kuliah lain di bagian atas.'}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.flatList}>
-              {visibleLabs.map((laboratory, index) => (
-                <LaboratoryRow
-                  key={laboratory.id}
-                  laboratory={laboratory}
-                  bordered={index > 0}
-                />
-              ))}
-            </View>
-          )}
-        </View>
-
-        <View style={styles.section}>
-          <View style={styles.sectionHeader}>
-            <Text style={styles.sectionTitle}>Sesi Berlangsung</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => router.replace('/aslab/schedules' as Href)}
-              style={styles.sectionLink}
-            >
-              <Text style={styles.sectionLinkText}>Lihat jadwal</Text>
-              <Ionicons name="chevron-forward" size={14} color={colors.primaryDark} />
+              {overviewTab === 'labs' ? <View style={styles.folderIndicator} /> : null}
             </Pressable>
           </View>
 
-          {activeSessions.length === 0 ? (
-            <View style={styles.emptyFlat}>
-              <Text style={styles.muted}>Tidak ada sesi yang sedang berlangsung saat ini.</Text>
+          <View style={styles.groupedCard}>
+            <View style={styles.groupedHeader}>
+              <Text style={styles.groupedHeaderTitle}>
+                {overviewTab === 'sessions'
+                  ? 'Aktivitas presensi hari ini'
+                  : 'Daftar ruangan laboratorium'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => router.replace(
+                  (overviewTab === 'sessions' ? '/aslab/schedules' : '/aslab/laboratories') as Href,
+                )}
+                style={({ pressed }) => [
+                  styles.headerActionPill,
+                  pressed && styles.headerActionPillPressed,
+                ]}
+              >
+                {({ pressed }) => (
+                  <>
+                    <Text style={[
+                      styles.headerActionText,
+                      pressed && styles.headerActionTextPressed,
+                    ]}>
+                      {overviewTab === 'sessions' ? 'Lihat jadwal' : 'Kelola lab'}
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={13}
+                      color={pressed ? colors.textOnPrimary : colors.primaryDark}
+                    />
+                  </>
+                )}
+              </Pressable>
             </View>
-          ) : (
-            <View style={styles.flatList}>
-              {activeSessions.map((session, index) => (
-                <SessionRow key={session.id} session={session} bordered={index > 0} />
-              ))}
-            </View>
-          )}
+
+            {overviewTab === 'sessions' ? (
+              activeSessions.length === 0 ? (
+                <View style={styles.emptyCardBody}>
+                  <View style={styles.emptyIconCircle}>
+                    <Ionicons name="calendar-outline" size={20} color={colors.primaryDark} />
+                  </View>
+                  <Text style={styles.emptyTitle}>Belum ada sesi berlangsung</Text>
+                  <Text style={styles.emptyInline}>
+                    Sesi yang dibuka asisten akan otomatis tampil di sini.
+                  </Text>
+                </View>
+              ) : (
+                <View>
+                  {activeSessions.map((session, index) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      bordered={index > 0}
+                      onPress={() => router.replace('/aslab/schedules' as Href)}
+                    />
+                  ))}
+                </View>
+              )
+            ) : !dashboard.loading && !dashboard.error && visibleLabs.length === 0 ? (
+              <View style={styles.emptyCardBody}>
+                <View style={styles.emptyIconCircle}>
+                  <Ionicons name="business-outline" size={20} color={colors.primaryDark} />
+                </View>
+                <Text style={styles.emptyTitle}>Belum ada laboratorium</Text>
+                <Text style={styles.emptyInline}>
+                  {dashboard.laboratories.length === 0
+                    ? 'Tambahkan laboratorium melalui menu Data Lab.'
+                    : 'Tidak ada laboratorium untuk mata kuliah yang dipilih.'}
+                </Text>
+              </View>
+            ) : (
+              <View>
+                {visibleLabs.map((laboratory, index) => (
+                  <LaboratoryRow
+                    key={laboratory.id}
+                    laboratory={laboratory}
+                    bordered={index > 0}
+                    onPress={() => router.push('/aslab/laboratories' as Href)}
+                  />
+                ))}
+              </View>
+            )}
+          </View>
         </View>
       </ScrollView>
+
       <BottomNav />
+
+      <Modal
+        visible={filterSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterSheetOpen(false)}
+      >
+        <View style={styles.sheetRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Tutup filter"
+            onPress={() => setFilterSheetOpen(false)}
+            style={styles.sheetBackdrop}
+          />
+          <View style={styles.sheet}>
+            <View style={styles.sheetGrabber} />
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Filter mata kuliah</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+                onPress={() => setFilterSheetOpen(false)}
+                style={({ pressed }) => [styles.sheetClose, pressed && styles.sheetClosePressed]}
+              >
+                {({ pressed }) => (
+                  <Ionicons
+                    name="close"
+                    size={20}
+                    color={pressed ? colors.textOnPrimary : colors.inkSoft}
+                  />
+                )}
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.sheetList} contentContainerStyle={styles.sheetListContent}>
+              <FilterOptionRow
+                label="Semua mata kuliah"
+                selected={selectedCourseId === ''}
+                onPress={() => selectCourseFilter('')}
+              />
+              {courseCatalog.data.map((course) => (
+                <FilterOptionRow
+                  key={course.id}
+                  label={course.name}
+                  selected={selectedCourseId === course.id}
+                  onPress={() => selectCourseFilter(course.id)}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-function CourseTab({
+function QuickIconAction({
+  icon,
+  label,
+  accent,
+  onPress,
+}: {
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  accent?: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [styles.iconAction, pressed && styles.pressedScale]}
+    >
+      {({ pressed }) => (
+        <>
+          <View
+            style={[
+              styles.iconCircle,
+              accent && styles.iconCircleAccent,
+              pressed && (accent ? styles.iconCircleAccentPressed : styles.iconCirclePressed),
+            ]}
+          >
+            <Ionicons
+              name={icon}
+              size={20}
+              color={accent || pressed ? colors.textOnPrimary : colors.ink}
+            />
+          </View>
+          <Text
+            style={[styles.iconLabel, pressed && styles.iconLabelPressed]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+function FilterOptionRow({
   label,
   selected,
   onPress,
@@ -332,12 +541,23 @@ function CourseTab({
 }) {
   return (
     <Pressable
-      accessibilityRole="tab"
+      accessibilityRole="radio"
       accessibilityState={{ selected }}
       onPress={onPress}
-      style={[styles.tabItem, selected && styles.tabItemSelected]}
+      style={({ pressed }) => [
+        styles.sheetOption,
+        selected && styles.sheetOptionSelected,
+        pressed && styles.rowPressed,
+      ]}
     >
-      <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
+      <Text style={[styles.sheetOptionText, selected && styles.sheetOptionTextSelected]}>
+        {label}
+      </Text>
+      <Ionicons
+        name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+        size={20}
+        color={selected ? colors.primary : colors.inkMuted}
+      />
     </Pressable>
   );
 }
@@ -345,300 +565,623 @@ function CourseTab({
 function LaboratoryRow({
   laboratory,
   bordered,
+  onPress,
 }: {
   laboratory: LaboratoryDoc;
   bordered: boolean;
+  onPress: () => void;
 }) {
   return (
-    <View style={[styles.listRow, bordered && styles.listRowBorder]}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.listRow,
+        bordered && styles.listRowBorder,
+        pressed && styles.rowPressed,
+      ]}
+    >
+      <View style={[styles.rowIconTile, laboratory.isActive ? styles.rowIconTileRose : styles.rowIconTileMuted]}>
+        <Ionicons
+          name="business-outline"
+          size={18}
+          color={laboratory.isActive ? colors.primaryDark : colors.inkSoft}
+        />
+      </View>
       <View style={styles.rowLeft}>
         <Text style={styles.rowTitle} numberOfLines={1}>{laboratory.name}</Text>
-        <Text style={styles.rowMeta}>
+        <Text style={styles.rowMeta} numberOfLines={1}>
           Lt. {laboratory.lantai} · Radius {laboratory.radius} m · Toleransi {laboratory.gracePeriodMinutes} mnt
         </Text>
       </View>
       <View style={styles.rowRight}>
-        <View style={[styles.statusDot, laboratory.isActive ? styles.dotActive : styles.dotInactive]} />
-        <Text style={[styles.statusLabel, laboratory.isActive ? styles.statusActiveText : styles.statusInactiveText]}>
-          {laboratory.isActive ? 'Aktif' : 'Nonaktif'}
-        </Text>
+        <View style={[styles.badgePill, laboratory.isActive ? styles.badgeActive : styles.badgeInactive]}>
+          <Text style={[styles.badgeText, laboratory.isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
+            {laboratory.isActive ? 'Aktif' : 'Nonaktif'}
+          </Text>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 function SessionRow({
   session,
   bordered,
+  onPress,
 }: {
   session: SessionDoc;
   bordered: boolean;
+  onPress: () => void;
 }) {
   return (
-    <View style={[styles.listRow, bordered && styles.listRowBorder]}>
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.listRow,
+        bordered && styles.listRowBorder,
+        pressed && styles.rowPressed,
+      ]}
+    >
+      <View style={[styles.rowIconTile, styles.rowIconTileRose]}>
+        <Ionicons name="book-outline" size={18} color={colors.primary} />
+      </View>
       <View style={styles.rowLeft}>
         <Text style={styles.rowTitle} numberOfLines={1}>
           {session.practicumName} · Kelas {session.className}
         </Text>
-        <Text style={styles.rowMeta}>{sessionDate(session.startsAt)}</Text>
+        <Text style={styles.rowMeta} numberOfLines={1}>{sessionDate(session.startsAt)}</Text>
       </View>
-      <View style={styles.liveTag}>
-        <Text style={styles.liveTagText}>Dibuka</Text>
+      <View style={styles.rowRight}>
+        <View style={styles.liveTag}>
+          <Text style={styles.liveTagText}>Dibuka</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
       </View>
-    </View>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: colors.background },
-  topBar: {
+  safe: { flex: 1, backgroundColor: colors.surface },
+  content: {
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.xl,
+  },
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
-    backgroundColor: colors.surface,
+    gap: spacing.md,
   },
-  topBarLeft: {
+  topLeft: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
   },
-  logo: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-  },
+  logo: { width: 32, height: 32, borderRadius: 8 },
   greeting: {
     flex: 1,
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.heading,
-    fontSize: 21,
+    fontSize: 22,
     lineHeight: 28,
+    letterSpacing: -0.4,
   },
   avatarButton: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 14 },
-  tabBarWrap: {
-    backgroundColor: colors.surface,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
+  avatarButtonPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.94 }],
   },
-  tabBarContent: {
-    paddingHorizontal: spacing.lg,
-    gap: spacing.lg,
-  },
-  tabItem: {
-    paddingVertical: 11,
-    borderBottomWidth: 2.5,
-    borderBottomColor: 'transparent',
-  },
-  tabItemSelected: {
-    borderBottomColor: colors.primary,
-  },
-  tabText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 14,
-  },
-  tabTextSelected: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-  },
-  content: {
-    padding: spacing.lg,
-    paddingBottom: spacing.xxxl,
-    gap: spacing.lg,
-  },
-  summaryPanel: {
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    gap: spacing.md,
-    ...shadows.card,
-  },
-  summaryTop: {
+  avatarText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  avatarTextPressed: { color: colors.textOnPrimary },
+  filterBar: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
+    alignItems: 'center',
     gap: spacing.sm,
+    marginTop: -spacing.sm,
   },
-  summaryPrimary: { flex: 1, gap: 2 },
-  summaryEyebrow: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
-  },
-  displayRow: {
+  filterTrigger: {
+    flexShrink: 1,
+    minHeight: 40,
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: spacing.xs,
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
   },
-  displayNumber: {
-    color: colors.primary,
-    fontFamily: fonts.heading,
-    fontSize: 34,
-    lineHeight: 40,
-    fontVariant: ['tabular-nums'],
+  filterTriggerActive: {
+    backgroundColor: colors.primarySofter,
+    borderColor: colors.borderStrong,
   },
-  displayUnit: {
-    color: colors.textSecondary,
+  filterTriggerPressed: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+    transform: [{ scale: 0.97 }],
+  },
+  filterTriggerText: {
+    flexShrink: 1,
+    color: colors.ink,
     fontFamily: fonts.semiBold,
     fontSize: 13,
   },
-  liveIndicator: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 5,
-    borderRadius: radius.sm,
+  filterTriggerTextActive: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
   },
-  liveIndicatorOn: { backgroundColor: colors.successBg },
-  liveIndicatorOff: { backgroundColor: colors.neutralBg },
-  liveIndicatorText: { fontFamily: fonts.bold, fontSize: 12, fontVariant: ['tabular-nums'] },
-  liveTextOn: { color: colors.success },
-  liveTextOff: { color: colors.textSecondary },
-  panelDivider: { height: 1, backgroundColor: colors.border },
-  statRow: { flexDirection: 'row', alignItems: 'center' },
-  statCell: { flex: 1, gap: 2 },
-  statCellValue: {
-    color: colors.text,
+  filterTriggerTextPressed: {
+    color: colors.textOnPrimary,
+  },
+  resetPill: {
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resetPillPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.96 }],
+  },
+  resetPillText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  resetPillTextPressed: {
+    color: colors.textOnPrimary,
+  },
+  iconStripRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  iconAction: {
+    flex: 1,
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  iconCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconCirclePressed: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  iconCircleAccent: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  iconCircleAccentPressed: {
+    backgroundColor: colors.primaryDark,
+    borderColor: colors.primaryDark,
+  },
+  iconLabel: {
+    color: colors.ink,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  iconLabelPressed: {
+    color: colors.primaryDark,
+  },
+  summaryCard: {
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+    overflow: 'hidden',
+    shadowColor: colors.ink,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  summaryBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.lg,
+    backgroundColor: '#FAF2F6',
+  },
+  summaryPrimary: { gap: 2 },
+  summaryLabel: {
+    color: colors.inkSoft,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+  displayNumber: {
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 34,
+    lineHeight: 40,
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+  },
+  statusPillLive: { backgroundColor: colors.successBg },
+  statusPillIdle: { backgroundColor: colors.surface },
+  statusDot: { width: 7, height: 7, borderRadius: radius.pill },
+  statusDotLive: { backgroundColor: colors.success },
+  statusDotIdle: { backgroundColor: colors.inkMuted },
+  statusPillText: { fontFamily: fonts.bold, fontSize: 12 },
+  statusTextLive: { color: colors.success },
+  statusTextIdle: { color: colors.inkSoft },
+  statRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.surface,
+  },
+  statCell: { flex: 1, alignItems: 'center', gap: 2 },
+  statValue: {
+    color: colors.ink,
     fontFamily: fonts.heading,
     fontSize: 18,
     fontVariant: ['tabular-nums'],
   },
-  statCellLabel: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
+  statLabel: { color: colors.inkSoft, fontFamily: fonts.regular, fontSize: 12 },
+  statDivider: { width: 1, height: 28, backgroundColor: 'rgba(43, 18, 32, 0.08)' },
+  overviewSection: { gap: 0 },
+  folderTabRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 4,
   },
-  statVerticalDivider: {
-    width: 1,
-    height: 30,
-    backgroundColor: colors.border,
-    marginHorizontal: spacing.sm,
+  folderTab: {
+    flex: 1,
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: spacing.md,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    backgroundColor: '#F6F0F3',
+    alignItems: 'center',
+    gap: 6,
   },
-  section: { gap: spacing.sm },
-  sectionHeader: {
+  folderTabActive: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+  },
+  folderTabPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+  folderTabLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  folderTabText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+  folderTabTextActive: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+  },
+  folderCountPill: {
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  folderCountPillActive: {
+    backgroundColor: colors.primarySofter,
+  },
+  folderCountText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  folderCountTextActive: {
+    color: colors.primaryDark,
+  },
+  folderIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  groupedCard: {
+    borderRadius: radius.xl,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+    overflow: 'hidden',
+    shadowColor: colors.ink,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  groupedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    backgroundColor: '#FAF6F8',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(43, 18, 32, 0.06)',
   },
-  sectionTitle: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 17,
-  },
-  sectionCount: {
-    color: colors.textSecondary,
+  groupedHeaderTitle: {
+    flex: 1,
+    color: colors.inkSoft,
     fontFamily: fonts.semiBold,
-    fontSize: 13,
-    fontVariant: ['tabular-nums'],
+    fontSize: 12,
   },
-  sectionLink: { flexDirection: 'row', alignItems: 'center', gap: 2 },
-  sectionLinkText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
-  primaryActionBar: {
+  headerActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+  },
+  headerActionPillPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.96 }],
+  },
+  headerActionText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+  headerActionTextPressed: {
+    color: colors.textOnPrimary,
+  },
+  listRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.primary,
-    ...shadows.floating,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
+    backgroundColor: colors.surface,
   },
-  primaryActionIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.2)',
+  listRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(43, 18, 32, 0.06)',
+  },
+  rowPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+  rowIconTile: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  actionCopy: { flex: 1, gap: 1 },
-  primaryActionTitle: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 15 },
-  primaryActionSub: { color: colors.primarySoft, fontFamily: fonts.regular, fontSize: 12 },
-  secondaryActionRow: { flexDirection: 'row', gap: spacing.sm },
-  secondaryActionBox: {
-    flex: 1,
-    gap: 4,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
+  rowIconTileRose: { backgroundColor: colors.primarySofter },
+  rowIconTileMuted: { backgroundColor: '#F3EDF0' },
+  rowIconTileSuccess: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.successBg,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  secondaryActionIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
+  rowLeft: { flex: 1, gap: 2 },
+  rowTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+  rowMeta: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  rowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  badgePill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+  },
+  badgeActive: { backgroundColor: colors.successBg },
+  badgeInactive: { backgroundColor: '#F3EDF0' },
+  badgeText: { fontFamily: fonts.bold, fontSize: 11 },
+  badgeTextActive: { color: colors.success },
+  badgeTextInactive: { color: colors.inkSoft },
+  liveTag: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.successBg,
+  },
+  liveTagText: { color: colors.success, fontFamily: fonts.bold, fontSize: 11 },
+  emptyCardBody: {
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 2,
+    marginBottom: 4,
   },
-  secondaryActionTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
-  secondaryActionSub: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12 },
-  flatList: {
-    borderRadius: radius.md,
+  emptyTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  emptyInline: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  error: { color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13 },
+  pressedScale: { transform: [{ scale: 0.95 }] },
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(43, 18, 32, 0.24)',
+  },
+  sheet: {
+    maxHeight: '72%',
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.md,
   },
-  listRow: {
-    minHeight: 62,
+  sheetGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.16)',
+    alignSelf: 'center',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sheetTitle: {
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 18,
+  },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetClosePressed: {
+    backgroundColor: colors.primary,
+  },
+  sheetList: { maxHeight: 320 },
+  sheetListContent: { gap: 4, paddingVertical: 4 },
+  sheetOption: {
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
     paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-  },
-  listRowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
-  rowLeft: { flex: 1, gap: 2 },
-  rowTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
-  rowMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  rowRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  statusDot: { width: 7, height: 7, borderRadius: 4 },
-  dotActive: { backgroundColor: colors.success },
-  dotInactive: { backgroundColor: colors.textMuted },
-  statusLabel: { fontFamily: fonts.bold, fontSize: 12 },
-  statusActiveText: { color: colors.success },
-  statusInactiveText: { color: colors.neutral },
-  liveTag: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-    backgroundColor: colors.successBg,
-  },
-  liveTagText: { color: colors.success, fontFamily: fonts.bold, fontSize: 12 },
-  emptyFlat: {
-    padding: spacing.md,
     borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    gap: 2,
   },
-  emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
-  muted: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 13, lineHeight: 18 },
-  error: { color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13 },
-  pressed: { opacity: 0.85 },
+  sheetOptionSelected: { backgroundColor: colors.primarySofter },
+  sheetOptionText: {
+    flex: 1,
+    color: colors.ink,
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+  },
+  sheetOptionTextSelected: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+  },
+  sheetFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingTop: spacing.sm,
+  },
+  sheetResetBtn: {
+    minHeight: 48,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetResetBtnPressed: {
+    backgroundColor: colors.primarySofter,
+    transform: [{ scale: 0.97 }],
+  },
+  sheetResetText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+  sheetResetTextPressed: {
+    color: colors.primaryDark,
+  },
+  sheetApplyBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetApplyBtnPressed: {
+    backgroundColor: colors.primaryDark,
+    transform: [{ scale: 0.97 }],
+  },
+  sheetApplyText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
 });
