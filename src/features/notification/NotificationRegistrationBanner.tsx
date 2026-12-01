@@ -1,6 +1,7 @@
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import ErrorRetryState from '../../components/ErrorRetryState';
 import { spacing } from '../../theme';
+import { getNotificationRegistrationBannerContent } from './notification.status';
 import type { NotificationRegistrationStatus } from './notification.types';
 
 type Props = {
@@ -9,20 +10,30 @@ type Props = {
   onRetry: () => void;
 };
 
-const FAILURE_STATUSES = new Set<NotificationRegistrationStatus>(['denied', 'error']);
-
 export default function NotificationRegistrationBanner({ status, reason, onRetry }: Props) {
-  if (!FAILURE_STATUSES.has(status)) return null;
+  const content = getNotificationRegistrationBannerContent({ status, reason });
+  if (!content) return null;
 
-  const message = reason?.trim()
-    ? reason
-    : status === 'denied'
-      ? 'Izin notifikasi ditolak. Aktifkan notifikasi di pengaturan aplikasi, lalu coba lagi.'
-      : 'Registrasi notifikasi gagal. Coba lagi.';
+  if (content.action === 'settings') {
+    return (
+      <View style={styles.container} pointerEvents="box-none">
+        <ErrorRetryState
+          message={content.message}
+          retryLabel="Buka Pengaturan"
+          onRetry={() => {
+            void Linking.openSettings().catch(() => undefined);
+          }}
+        />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container} pointerEvents="box-none">
-      <ErrorRetryState message={message} onRetry={onRetry} />
+      <ErrorRetryState
+        message={content.message}
+        onRetry={content.action === 'retry' ? onRetry : undefined}
+      />
     </View>
   );
 }

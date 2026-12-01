@@ -56,12 +56,13 @@ test('predikat jadwal hanya memeriksa field yang ditentukan', () => {
   assert.deepEqual(describeScheduleChanges(['classId', 'room']), ['Kelas berubah', 'Ruangan berubah']);
 });
 
-test('enrollment per classId menghasilkan uid unik', () => {
+test('enrollment per classId menghasilkan uid unik dan melewati yang nonaktif', () => {
   const enrollments: FirestoreData[] = [
-    { classId: 'c1', praktikanId: 'u1' },
-    { classId: 'c1', praktikanId: 'u1' },
+    { classId: 'c1', praktikanId: 'u1', active: true },
+    { classId: 'c1', praktikanId: 'u1', active: true },
     { classId: 'c1', praktikanId: 'u2' },
-    { classId: 'c2', praktikanId: 'u3' },
+    { classId: 'c1', praktikanId: 'u3', active: false },
+    { classId: 'c2', praktikanId: 'u4' },
     { classId: 'c1', praktikanId: '  ' },
   ];
 

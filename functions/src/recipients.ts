@@ -62,6 +62,10 @@ export function describeScheduleChanges(fields: readonly ScheduleTriggerField[])
   return fields.map((field) => `${SCHEDULE_FIELD_LABELS[field]} berubah`);
 }
 
+function isActiveEnrollment(enrollment: FirestoreData): boolean {
+  return enrollment.active !== false;
+}
+
 export function collectEnrollmentUids(
   enrollments: readonly FirestoreData[],
   classId: string,
@@ -72,6 +76,7 @@ export function collectEnrollmentUids(
   const uids = new Set<string>();
   for (const enrollment of enrollments) {
     if (readNonEmptyString(enrollment.classId) !== target) continue;
+    if (!isActiveEnrollment(enrollment)) continue;
     const uid = readNonEmptyString(enrollment.praktikanId);
     if (uid) uids.add(uid);
   }
