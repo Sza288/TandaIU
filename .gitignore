@@ -42,6 +42,13 @@ ui-debug.log
 .env.*
 !.env.example
 
+# service account keys (simpan di luar repo)
+*service-account*.json
+*service_account*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
+*admin-key*.json
+
 # typescript
 *.tsbuildinfo
 
