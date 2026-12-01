@@ -137,4 +137,5 @@ export const COLLECTIONS = {
   laboratoryMembers: "laboratoryMembers",
   asprakAssignments: "asprakAssignments",
   studentDirectory: "studentDirectory",
+  asprakDirectory: "asprakDirectory",
 } as const;

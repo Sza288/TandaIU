@@ -32,12 +32,16 @@ export type Praktikan = {
 
 export type ExcuseReason = 'sakit' | 'izin-lainnya';
 
+export type LateStatus = 'tepat_waktu' | 'terlambat';
+
 export type Attendance = {
   sessionId: string;
   praktikanId: string;
   attendedAt: string; // ISO 8601 in app models; new Firestore writes use serverTimestamp.
   status?: 'hadir' | 'izin' | 'dibatalkan';
   attendanceMethod?: 'location' | 'qr';
+  lateStatus?: LateStatus;
+  graceDeadlineAt?: string;
   excuseReason?: ExcuseReason;
   latitude?: number;
   longitude?: number;
