@@ -30,16 +30,24 @@ function getActiveTab(pathname: string): MainTab | null {
   }
   if (
     pathname === '/praktikan/riwayat'
+    || pathname === '/aslab/history'
+    || pathname.startsWith('/aslab/history/')
     || pathname.startsWith('/assistant/riwayat')
     || pathname.startsWith('/assistant/rekap')
   ) {
     return 'riwayat';
   }
-  if (pathname === '/schedule' || pathname.startsWith('/schedule/')) {
+  if (
+    pathname === '/schedule'
+    || pathname.startsWith('/schedule/')
+    || pathname === '/aslab/schedules'
+    || pathname.startsWith('/aslab/schedules/')
+  ) {
     return 'jadwal';
   }
   if (
-    pathname === '/assistant'
+    pathname === '/aslab'
+    || pathname === '/assistant'
     || pathname === '/praktikan'
     || pathname === '/home'
     || pathname === '/'
@@ -55,9 +63,7 @@ export default function BottomNav() {
   const insets = useSafeAreaInsets();
   const session = useAuthSession();
   const role = session?.status === 'authenticated' ? session.profile.role : null;
-  const visibleTabs = role === 'aslab'
-    ? TABS.filter((tab) => tab.key === 'beranda' || tab.key === 'profil')
-    : TABS;
+  const visibleTabs = TABS;
 
   const handlePress = (tab: MainTab) => {
     if (tab === active) return;
@@ -72,12 +78,18 @@ export default function BottomNav() {
         router.replace('/');
         return;
       }
+      if (role === 'aslab') {
+        router.replace('/aslab/schedules' as Href);
+        return;
+      }
       router.replace('/schedule/schedules');
       return;
     }
 
     if (tab === 'riwayat') {
-      if (role === 'asisten' || role === 'asprak') {
+      if (role === 'aslab') {
+        router.replace('/aslab/history' as Href);
+      } else if (role === 'asisten' || role === 'asprak') {
         router.replace('/assistant/riwayat');
       } else if (role === 'praktikan') {
         router.replace('/praktikan/riwayat');
