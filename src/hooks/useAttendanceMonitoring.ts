@@ -157,7 +157,7 @@ export function useAttendanceMonitoring({
   const roster = rosterKey && rosterState.key === rosterKey ? rosterState.data : null;
   const permits = useMemo(
     () => (permitKey && permitState.key === permitKey ? permitState.data : []),
-    [permitKey, permitState.data],
+    [permitKey, permitState.key, permitState.data],
   );
 
   const rosterLoading = Boolean(rosterKey) && rosterState.key !== rosterKey;
