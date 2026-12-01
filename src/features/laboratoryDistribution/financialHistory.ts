@@ -31,8 +31,27 @@ const MOCK_DIRECTORY: Record<string, { name: string; studentCode: string }> = {
   'uid-6': { name: 'Fajar Ramadhan', studentCode: '24060124120006' },
 };
 
+const MOCK_SESSIONS: Record<string, { sessionLabel: string; laboratoryName: string }> = {
+  'session-1': { sessionLabel: 'Basis Data · Pertemuan 4', laboratoryName: 'Lab Basis Data B' },
+  'session-2': { sessionLabel: 'Struktur Data · Pertemuan 3', laboratoryName: 'Lab Pemrograman C' },
+  'session-3': { sessionLabel: 'Jaringan Komputer · Pertemuan 2', laboratoryName: 'Lab Jaringan D' },
+  'session-4': { sessionLabel: 'Basis Data · Pertemuan 2', laboratoryName: 'Lab Basis Data B' },
+  'session-5': { sessionLabel: 'Pemrograman Web · Pertemuan 1', laboratoryName: 'Lab Pemrograman C' },
+  'session-6': { sessionLabel: 'Sistem Operasi · Pertemuan 1', laboratoryName: 'Lab Jaringan D' },
+};
+
 export function resolveMockStudentName(uid: string): string {
   return MOCK_DIRECTORY[uid]?.name ?? uid;
+}
+
+export function resolveMockSessionMeta(sessionId: string): {
+  sessionLabel: string;
+  laboratoryName: string;
+} {
+  return MOCK_SESSIONS[sessionId] ?? {
+    sessionLabel: `Sesi ${sessionId}`,
+    laboratoryName: 'Laboratorium',
+  };
 }
 
 export function buildMockFinancialHistory(now = new Date()): FinancialHistoryData {
