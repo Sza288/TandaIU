@@ -11,7 +11,11 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthSession } from '../../../features/auth/AuthSessionContext';
-import { isAsprakAuthorizedForSession } from '../../../features/assistant/attendanceMonitoring';
+import {
+  createMockScheduleRosterSubscription,
+  isAsprakAuthorizedForSession,
+  resolveAttendanceRosterSubscription,
+} from '../../../features/assistant/attendanceMonitoring';
 import SessionAttendanceMonitor from '../../../features/assistant/SessionAttendanceMonitor';
 import AttendanceSummary from '../../../components/AttendanceSummary';
 import ConfirmationModal from '../../../components/ConfirmationModal';
@@ -26,11 +30,17 @@ import {
   subscribeToSession,
   type AttendanceRecord,
 } from '../../../services/attendanceService';
+import { subscribeToScheduleRoster } from '../../../services/enrollmentService';
 import { colors, fonts, radius, shadows, spacing } from '../../../theme';
 import type { PracticumSession } from '../../../types';
 import { formatDateLong, formatTimeRange } from '../../../utils/format';
 
 type PendingAction = 'open' | 'close';
+
+const rosterSubscription = resolveAttendanceRosterSubscription(attendanceServiceMode, {
+  firestoreSubscription: subscribeToScheduleRoster,
+  mockSubscription: createMockScheduleRosterSubscription(),
+});
 
 type Feedback = {
   tone: 'success' | 'error';
@@ -56,6 +66,9 @@ export default function AssistantAttendanceDetailScreen() {
   const canManageAttendance = isAsprakAuthorizedForSession(profile, session);
   const monitoring = useAttendanceMonitoring({
     sessionId: session?.id ?? sessionId ?? null,
+    classId: session?.classId ?? '',
+    scheduleId: session?.scheduleId ?? null,
+    subscribeToRoster: rosterSubscription,
   });
 
   useEffect(() => {

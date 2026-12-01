@@ -5,9 +5,13 @@ import {
   createMockEnrollmentReader,
   createMockScheduleRosterSubscription,
   getPermitDocId,
+  getRosterUnavailableMessage,
   isAsprakAuthorizedForSession,
   mergeSessionAttendanceMonitoring,
+  resolveAttendanceRosterSubscription,
+  ROSTER_MANUAL_REVIEW_MESSAGE,
   type MonitoringPermitRecord,
+  type ScheduleRosterSubscription,
   type SessionEnrollmentRoster,
 } from './attendanceMonitoring';
 import type { AttendanceRecord } from '../../services/attendanceService';
@@ -253,5 +257,54 @@ describe('attendanceMonitoring (S4-SRS-17)', () => {
         (message) => reject(new Error(message)),
       );
     });
+  });
+});
+
+describe('attendance roster subscription selection', () => {
+  const mockSubscription: ScheduleRosterSubscription = (_params, onData) => {
+    onData(sampleRoster);
+    return () => undefined;
+  };
+
+  it('mode mock memakai subscription mock apa adanya', () => {
+    const firestoreSubscription: ScheduleRosterSubscription = () => () => undefined;
+    expect(
+      resolveAttendanceRosterSubscription('mock', { firestoreSubscription, mockSubscription }),
+    ).toBe(mockSubscription);
+  });
+
+  it('mode firestore memakai adapter dan meneruskan classId serta scheduleId', async () => {
+    const received: unknown[] = [];
+    const firestoreSubscription: ScheduleRosterSubscription = (params, onData) => {
+      received.push(params);
+      onData(sampleRoster);
+      return () => undefined;
+    };
+    const resolved = resolveAttendanceRosterSubscription('firestore', {
+      firestoreSubscription,
+      mockSubscription,
+    });
+    const params = { sessionId: SESSION_ID, classId: 'cls-1', scheduleId: 'sch-1' };
+
+    expect(resolved).not.toBe(firestoreSubscription);
+    await new Promise<void>((resolve, reject) => {
+      resolved(
+        params,
+        (roster) => {
+          expect(roster).toBe(sampleRoster);
+          resolve();
+        },
+        (message) => reject(new Error(message)),
+      );
+    });
+    expect(received).toEqual([params]);
+  });
+
+  it('classId kosong menghasilkan pesan pemeriksaan manual', () => {
+    expect(getRosterUnavailableMessage('')).toBe(ROSTER_MANUAL_REVIEW_MESSAGE);
+    expect(getRosterUnavailableMessage('   ')).toBe(ROSTER_MANUAL_REVIEW_MESSAGE);
+    expect(getRosterUnavailableMessage(null)).toBe(ROSTER_MANUAL_REVIEW_MESSAGE);
+    expect(ROSTER_MANUAL_REVIEW_MESSAGE).toMatch(/manual/i);
+    expect(getRosterUnavailableMessage('cls-1')).toBeNull();
   });
 });

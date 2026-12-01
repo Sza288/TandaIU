@@ -319,3 +319,26 @@ export function createEnrollmentRosterAdapter(
 ): ScheduleRosterSubscription {
   return (params, onData, onError) => subscribeFn(params, onData, onError);
 }
+
+export const ROSTER_MANUAL_REVIEW_MESSAGE =
+  'ClassId sesi tidak tersedia. Roster perlu diperiksa manual.';
+
+export type RosterSubscriptionMode = 'mock' | 'firestore';
+
+export function getRosterUnavailableMessage(classId: string | null | undefined): string | null {
+  if (typeof classId !== 'string' || !classId.trim()) return ROSTER_MANUAL_REVIEW_MESSAGE;
+  return null;
+}
+
+export function resolveAttendanceRosterSubscription(
+  mode: RosterSubscriptionMode,
+  subscriptions: {
+    firestoreSubscription: ScheduleRosterSubscription;
+    mockSubscription: ScheduleRosterSubscription;
+  },
+): ScheduleRosterSubscription {
+  if (mode === 'firestore') {
+    return createEnrollmentRosterAdapter(subscriptions.firestoreSubscription);
+  }
+  return subscriptions.mockSubscription;
+}

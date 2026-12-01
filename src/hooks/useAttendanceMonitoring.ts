@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   calculateMonitoringStats,
   createMockScheduleRosterSubscription,
+  getRosterUnavailableMessage,
   mergeSessionAttendanceMonitoring,
   type AttendanceMonitoringItem,
   type AttendanceMonitoringStats,
@@ -101,9 +102,10 @@ export function useAttendanceMonitoring({
     ? `${normalizedSessionId}::${normalizedClassId}::${normalizedScheduleId ?? ''}::${reloadKey}`
     : null;
   const permitKey = normalizedSessionId ? `${normalizedSessionId}::${reloadKey}` : null;
+  const rosterUnavailableMessage = getRosterUnavailableMessage(normalizedClassId);
 
   useEffect(() => {
-    if (!rosterKey || !normalizedSessionId) {
+    if (!rosterKey || !normalizedSessionId || rosterUnavailableMessage) {
       return undefined;
     }
 
@@ -128,7 +130,14 @@ export function useAttendanceMonitoring({
       active = false;
       unsubscribe();
     };
-  }, [normalizedClassId, normalizedScheduleId, normalizedSessionId, rosterKey, subscribeToRoster]);
+  }, [
+    normalizedClassId,
+    normalizedScheduleId,
+    normalizedSessionId,
+    rosterKey,
+    rosterUnavailableMessage,
+    subscribeToRoster,
+  ]);
 
   useEffect(() => {
     if (!permitKey || !normalizedSessionId) {
@@ -154,18 +163,25 @@ export function useAttendanceMonitoring({
     };
   }, [normalizedSessionId, permitKey, subscribeToPermits]);
 
-  const roster = rosterKey && rosterState.key === rosterKey ? rosterState.data : null;
+  const roster = rosterUnavailableMessage
+    ? null
+    : rosterKey && rosterState.key === rosterKey
+      ? rosterState.data
+      : null;
   const permits = useMemo(
     () => (permitKey && permitState.key === permitKey ? permitState.data : []),
     [permitKey, permitState.key, permitState.data],
   );
 
-  const rosterLoading = Boolean(rosterKey) && rosterState.key !== rosterKey;
+  const rosterLoading = !rosterUnavailableMessage
+    && Boolean(rosterKey)
+    && rosterState.key !== rosterKey;
   const permitLoading = Boolean(permitKey) && permitState.key !== permitKey;
   const loading = Boolean(normalizedSessionId)
     && (attendanceResult.loading || rosterLoading || permitLoading);
 
-  const rosterError = rosterKey && rosterState.key === rosterKey ? rosterState.error : null;
+  const rosterError = rosterUnavailableMessage
+    ?? (rosterKey && rosterState.key === rosterKey ? rosterState.error : null);
   const permitError = permitKey && permitState.key === permitKey ? permitState.error : null;
   const error = attendanceResult.error ?? rosterError ?? permitError;
 
@@ -185,7 +201,7 @@ export function useAttendanceMonitoring({
   const retry = useCallback(() => {
     attendanceResult.retry();
     setReloadKey((value) => value + 1);
-  }, [attendanceResult]);
+  }, [attendanceResult, setReloadKey]);
 
   return {
     items,
