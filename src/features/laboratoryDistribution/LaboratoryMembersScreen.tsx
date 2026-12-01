@@ -16,15 +16,23 @@ import { ACTIVE_ACADEMIC_TERM } from '../../config/academicTerm';
 import { useLaboratories } from '../../hooks/useLaboratories';
 import {
   useAsprakAssignments,
+  useEligibleAspraks,
   useEligiblePraktikans,
   useLaboratoryMembers,
 } from '../../hooks/useLaboratoryMembers';
 import { removeLaboratoryMember } from '../../services/laboratoryMembershipService';
-import { colors, fonts, radius, spacing } from '../../theme';
+import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import type { AcademicTerm } from '../../types';
 import { goBackOr } from '../crud/crud.utils';
 
 type MemberView = 'praktikan' | 'asprak';
+
+function getInitials(label: string): string {
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+}
 
 export default function LaboratoryMembersScreen() {
   const [parity, setParity] = useState<AcademicTerm>(ACTIVE_ACADEMIC_TERM);
@@ -46,19 +54,32 @@ export default function LaboratoryMembersScreen() {
   const assignments = useAsprakAssignments(
     selectedLab ? { laboratoryId: selectedLab.id } : undefined,
   );
-  const directory = useEligiblePraktikans({ semesterParity: parity });
+  const ganjilDirectory = useEligiblePraktikans({ semesterParity: 'ganjil' });
+  const genapDirectory = useEligiblePraktikans({ semesterParity: 'genap' });
+  const asprakDirectory = useEligibleAspraks();
 
   const [search, setSearch] = useState('');
   const [removingUid, setRemovingUid] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  const directoryByName = useMemo(() => {
-    const map = new Map<string, { name: string; studentCode: string }>();
-    for (const student of directory.data) {
-      map.set(student.uid, { name: student.name, studentCode: student.studentCode });
+  const asprakByUid = useMemo(() => {
+    const map = new Map<string, { name: string; email: string }>();
+    for (const asprak of asprakDirectory.data) {
+      map.set(asprak.uid, { name: asprak.name, email: asprak.email });
     }
     return map;
-  }, [directory.data]);
+  }, [asprakDirectory.data]);
+
+  const directoryByName = useMemo(() => {
+    const map = new Map<string, { name: string; studentCode: string; parity: AcademicTerm }>();
+    for (const student of ganjilDirectory.data) {
+      map.set(student.uid, { name: student.name, studentCode: student.studentCode, parity: 'ganjil' });
+    }
+    for (const student of genapDirectory.data) {
+      map.set(student.uid, { name: student.name, studentCode: student.studentCode, parity: 'genap' });
+    }
+    return map;
+  }, [ganjilDirectory.data, genapDirectory.data]);
 
   const activeMembers = useMemo(
     () => members.data.filter((item) => item.active !== false),
@@ -72,21 +93,26 @@ export default function LaboratoryMembersScreen() {
 
   const visibleMembers = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('id-ID');
-    if (!query) return activeMembers;
     return activeMembers.filter((member) => {
       const identity = directoryByName.get(member.uid);
+      if (identity && identity.parity !== parity) return false;
+      if (!query) return true;
       const haystack = `${identity?.name ?? ''} ${identity?.studentCode ?? ''} ${member.uid}`
         .toLocaleLowerCase('id-ID');
       return haystack.includes(query);
     });
-  }, [activeMembers, directoryByName, search]);
+  }, [activeMembers, directoryByName, parity, search]);
 
   const visibleAssignments = useMemo(() => {
     const query = search.trim().toLocaleLowerCase('id-ID');
     if (!query) return activeAssignments;
-    return activeAssignments.filter((assignment) =>
-      assignment.uid.toLocaleLowerCase('id-ID').includes(query));
-  }, [activeAssignments, search]);
+    return activeAssignments.filter((assignment) => {
+      const identity = asprakByUid.get(assignment.uid);
+      const haystack = `${identity?.name ?? ''} ${identity?.email ?? ''} ${assignment.uid}`
+        .toLocaleLowerCase('id-ID');
+      return haystack.includes(query);
+    });
+  }, [activeAssignments, asprakByUid, search]);
 
   const handleRemoveMember = async (member: { laboratoryId: string; uid: string }) => {
     setRemovingUid(member.uid);
@@ -108,36 +134,18 @@ export default function LaboratoryMembersScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
         eyebrow="Manajemen Laboratorium"
-        title="Anggota Laboratorium"
+        title="Distribusi Anggota"
         onBack={() => goBackOr(router, '/aslab' as Href)}
       />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={styles.parityBlock}>
-          <Text style={styles.parityLabel}>Semester praktikan</Text>
-          <View style={styles.viewRow}>
-            {(['ganjil', 'genap'] as const).map((item) => {
-              const active = item === parity;
-              return (
-                <Pressable
-                  key={item}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setParity(item)}
-                  style={[styles.viewChip, active && styles.viewChipActive]}
-                >
-                  <Text style={[styles.viewChipText, active && styles.viewChipTextActive]}>
-                    {item === 'ganjil' ? 'Ganjil' : 'Genap'}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.viewRow}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        <View style={styles.segmented}>
           {([
-            { key: 'praktikan', label: 'Praktikan' },
-            { key: 'asprak', label: 'Asprak' },
+            { key: 'praktikan', label: `Praktikan (${activeMembers.length})` },
+            { key: 'asprak', label: `Asisten (${activeAssignments.length})` },
           ] as const).map((item) => {
             const active = item.key === view;
             return (
@@ -149,9 +157,9 @@ export default function LaboratoryMembersScreen() {
                   setView(item.key);
                   setFeedback(null);
                 }}
-                style={[styles.viewChip, active && styles.viewChipActive]}
+                style={[styles.segmentBtn, active && styles.segmentBtnActive]}
               >
-                <Text style={[styles.viewChipText, active && styles.viewChipTextActive]}>
+                <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
                   {item.label}
                 </Text>
               </Pressable>
@@ -159,89 +167,193 @@ export default function LaboratoryMembersScreen() {
           })}
         </View>
 
-        <Text style={styles.sectionTitle}>Pilih laboratorium</Text>
-        {laboratories.loading ? <ActivityIndicator color={colors.primary} /> : null}
-        {laboratories.error ? <Text style={styles.error}>{laboratories.error}</Text> : null}
-        {!laboratories.loading && !laboratories.error && activeLaboratories.length === 0 ? (
-          <Text style={styles.muted}>Belum ada laboratorium aktif.</Text>
-        ) : null}
-        <View style={styles.labList}>
-          {!laboratories.loading ? activeLaboratories.map((item) => {
-            const selected = item.id === selectedLab?.id;
-            return (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  setSelectedLabId(item.id);
-                  setFeedback(null);
-                }}
-                style={[styles.labOption, selected && styles.labOptionSelected]}
-              >
-                <Text style={[styles.labName, selected && styles.selectedText]}>{item.name}</Text>
-                <Text style={[styles.labMeta, selected && styles.selectedText]}>
-                  Lantai {item.lantai}
-                </Text>
-              </Pressable>
-            );
-          }) : null}
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={20} color={colors.primary} />
+          <TextInput
+            accessibilityLabel="Cari anggota"
+            value={search}
+            onChangeText={setSearch}
+            placeholder={isPraktikan ? 'Cari nama, NIM, atau UID praktikan...' : 'Cari nama, email, atau UID asisten...'}
+            placeholderTextColor={colors.textMuted}
+            style={styles.searchInput}
+          />
+          {search ? (
+            <Pressable onPress={() => setSearch('')} accessibilityLabel="Hapus pencarian">
+              <Ionicons name="close-circle" size={20} color={colors.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <View style={styles.filterGroup}>
+          <View style={styles.filterHeader}>
+            <Text style={styles.sectionTitle}>Laboratorium</Text>
+            {isPraktikan ? (
+              <View style={styles.parityPills}>
+                {(['ganjil', 'genap'] as const).map((item) => {
+                  const active = item === parity;
+                  return (
+                    <Pressable
+                      key={item}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => setParity(item)}
+                      style={[styles.parityChip, active && styles.parityChipActive]}
+                    >
+                      <Text style={[styles.parityText, active && styles.parityTextActive]}>
+                        {item === 'ganjil' ? 'Ganjil' : 'Genap'}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
+          </View>
+
+          {laboratories.loading ? <ActivityIndicator color={colors.primary} /> : null}
+          {laboratories.error ? <Text style={styles.error}>{laboratories.error}</Text> : null}
+          {!laboratories.loading && !laboratories.error && activeLaboratories.length === 0 ? (
+            <Text style={styles.muted}>Belum ada laboratorium aktif.</Text>
+          ) : null}
+
+          {!laboratories.loading && activeLaboratories.length > 0 ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.labStrip}
+            >
+              {activeLaboratories.map((item) => {
+                const selected = item.id === selectedLab?.id;
+                return (
+                  <Pressable
+                    key={item.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => {
+                      setSelectedLabId(item.id);
+                      setFeedback(null);
+                    }}
+                    style={[styles.labChip, selected && styles.labChipSelected]}
+                  >
+                    <Text style={[styles.labChipName, selected && styles.labChipTextSelected]}>
+                      {item.name}
+                    </Text>
+                    <Text style={[styles.labChipMeta, selected && styles.labChipTextSelected]}>
+                      Lt. {item.lantai}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
         </View>
 
         {selectedLab ? (
           <>
-            <View style={styles.searchBox}>
-              <Ionicons name="search-outline" size={19} color={colors.primary} />
-              <TextInput
-                accessibilityLabel="Cari anggota"
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Cari nama, NIM, atau UID"
-                placeholderTextColor={colors.textMuted}
-                style={styles.searchInput}
-              />
-              {search ? (
-                <Pressable onPress={() => setSearch('')} accessibilityLabel="Hapus pencarian">
-                  <Ionicons name="close-circle" size={19} color={colors.textMuted} />
-                </Pressable>
-              ) : null}
+            {isPraktikan ? (
+              <View style={styles.actionSection}>
+                <Text style={styles.sectionTitle}>Aksi Distribusi</Text>
+                <View style={styles.actionGrid}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-member-form' as Href)}
+                    style={({ pressed }) => [styles.primaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.primaryActionIcon}>
+                      <Ionicons name="person-add-outline" size={20} color={colors.textOnPrimary} />
+                    </View>
+                    <Text style={styles.primaryActionTitle}>Tambah</Text>
+                    <Text style={styles.primaryActionSub}>Pilih manual</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-member-bulk' as Href)}
+                    style={({ pressed }) => [styles.secondaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.secondaryActionIcon}>
+                      <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
+                    </View>
+                    <Text style={styles.secondaryActionTitle}>Impor</Text>
+                    <Text style={styles.secondaryActionSub}>Excel/CSV</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-member-transfer' as Href)}
+                    style={({ pressed }) => [styles.secondaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.secondaryActionIcon}>
+                      <Ionicons name="swap-horizontal-outline" size={20} color={colors.primary} />
+                    </View>
+                    <Text style={styles.secondaryActionTitle}>Transfer</Text>
+                    <Text style={styles.secondaryActionSub}>Pindah lab</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.actionSection}>
+                <Text style={styles.sectionTitle}>Aksi Distribusi</Text>
+                <View style={styles.actionGrid}>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-asprak-form' as Href)}
+                    style={({ pressed }) => [styles.primaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.primaryActionIcon}>
+                      <Ionicons name="person-add-outline" size={20} color={colors.textOnPrimary} />
+                    </View>
+                    <Text style={styles.primaryActionTitle}>Tambah</Text>
+                    <Text style={styles.primaryActionSub}>Pilih asisten</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-member-bulk?mode=asprak' as Href)}
+                    style={({ pressed }) => [styles.secondaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.secondaryActionIcon}>
+                      <Ionicons name="cloud-upload-outline" size={20} color={colors.primary} />
+                    </View>
+                    <Text style={styles.secondaryActionTitle}>Impor</Text>
+                    <Text style={styles.secondaryActionSub}>Excel/CSV</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => router.push('/aslab/manage/laboratory-member-transfer?role=asprak' as Href)}
+                    style={({ pressed }) => [styles.secondaryActionTile, pressed && styles.pressed]}
+                  >
+                    <View style={styles.secondaryActionIcon}>
+                      <Ionicons name="swap-horizontal-outline" size={20} color={colors.primary} />
+                    </View>
+                    <Text style={styles.secondaryActionTitle}>Transfer</Text>
+                    <Text style={styles.secondaryActionSub}>Pindah lab</Text>
+                  </Pressable>
+                </View>
+              </View>
+            )}
+
+            {feedback ? (
+              <View style={styles.feedbackBanner}>
+                <Ionicons name="checkmark-circle-outline" size={18} color={colors.primaryDark} />
+                <Text style={styles.feedback}>{feedback}</Text>
+              </View>
+            ) : null}
+
+            <View style={styles.listHeader}>
+              <Text style={styles.sectionTitle}>
+                {isPraktikan ? `Daftar Praktikan · ${selectedLab.name}` : `Daftar Asisten · ${selectedLab.name}`}
+              </Text>
             </View>
 
             {isPraktikan ? (
               <>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/aslab/manage/laboratory-member-form' as Href)}
-                  style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="person-add-outline" size={18} color={colors.textOnPrimary} />
-                  <Text style={styles.addButtonText}>Tambah Praktikan</Text>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/aslab/manage/laboratory-member-bulk' as Href)}
-                  style={({ pressed }) => [styles.importButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="document-text-outline" size={18} color={colors.primaryDark} />
-                  <Text style={styles.importButtonText}>Impor Praktikan</Text>
-                </Pressable>
-
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/aslab/manage/laboratory-member-transfer' as Href)}
-                  style={({ pressed }) => [styles.importButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="swap-horizontal-outline" size={18} color={colors.primaryDark} />
-                  <Text style={styles.importButtonText}>Transfer Praktikan</Text>
-                </Pressable>
-
                 {members.loading ? <ActivityIndicator color={colors.primary} /> : null}
                 {members.error ? <Text style={styles.error}>{members.error}</Text> : null}
                 {!members.loading && !members.error && activeMembers.length === 0 ? (
-                  <Text style={styles.muted}>
-                    Belum ada praktikan yang terdaftar di laboratorium ini.
-                  </Text>
+                  <View style={styles.emptyCard}>
+                    <Ionicons name="people-outline" size={28} color={colors.primary} />
+                    <Text style={styles.emptyTitle}>Belum ada praktikan</Text>
+                    <Text style={styles.muted}>
+                      Tambahkan praktikan satuan atau impor dari Excel/CSV untuk laboratorium ini.
+                    </Text>
+                  </View>
                 ) : null}
                 {!members.loading && !members.error && activeMembers.length > 0
                   && visibleMembers.length === 0 ? (
@@ -249,17 +361,21 @@ export default function LaboratoryMembersScreen() {
                   ) : null}
                 {!members.loading ? visibleMembers.map((member) => {
                   const identity = directoryByName.get(member.uid);
+                  const displayName = identity?.name ?? member.uid;
                   return (
-                    <View key={member.id} style={styles.memberRow}>
+                    <View key={member.id} style={styles.memberCard}>
+                      <View style={styles.avatar}>
+                        <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
+                      </View>
                       <View style={styles.memberCopy}>
-                        <Text style={styles.memberName}>{identity?.name ?? member.uid}</Text>
-                        <Text style={styles.muted}>
+                        <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
+                        <Text style={styles.muted} numberOfLines={1}>
                           {identity ? `NIM ${identity.studentCode}` : `UID ${member.uid}`}
                         </Text>
                       </View>
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Keluarkan ${identity?.name ?? member.uid}`}
+                        accessibilityLabel={`Keluarkan ${displayName}`}
                         disabled={removingUid === member.uid}
                         onPress={() => {
                           void handleRemoveMember({
@@ -285,41 +401,44 @@ export default function LaboratoryMembersScreen() {
               </>
             ) : (
               <>
-                <Pressable
-                  accessibilityRole="button"
-                  onPress={() => router.push('/aslab/manage/laboratory-asprak-form' as Href)}
-                  style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
-                >
-                  <Ionicons name="person-add-outline" size={18} color={colors.textOnPrimary} />
-                  <Text style={styles.addButtonText}>Tambah Asprak</Text>
-                </Pressable>
-
                 {assignments.loading ? <ActivityIndicator color={colors.primary} /> : null}
                 {assignments.error ? <Text style={styles.error}>{assignments.error}</Text> : null}
                 {!assignments.loading && !assignments.error && activeAssignments.length === 0 ? (
-                  <Text style={styles.muted}>
-                    Belum ada Asprak yang ditugaskan di laboratorium ini.
-                  </Text>
+                  <View style={styles.emptyCard}>
+                    <Ionicons name="school-outline" size={28} color={colors.primary} />
+                    <Text style={styles.emptyTitle}>Belum ada asisten</Text>
+                    <Text style={styles.muted}>
+                      Ketuk Tambah untuk menugaskan asisten ke laboratorium ini.
+                    </Text>
+                  </View>
                 ) : null}
                 {!assignments.loading && !assignments.error && activeAssignments.length > 0
                   && visibleAssignments.length === 0 ? (
-                    <Text style={styles.muted}>Tidak ada Asprak yang cocok dengan pencarian ini.</Text>
+                    <Text style={styles.muted}>Tidak ada asisten yang cocok dengan pencarian ini.</Text>
                   ) : null}
-                {!assignments.loading ? visibleAssignments.map((assignment) => (
-                  <View key={assignment.id} style={styles.memberRow}>
-                    <View style={styles.memberCopy}>
-                      <Text style={styles.memberName}>{assignment.uid}</Text>
-                      <Text style={styles.muted}>
-                        {assignment.classIds.length} kelas · {assignment.scheduleIds.length} jadwal
-                      </Text>
+                {!assignments.loading ? visibleAssignments.map((assignment) => {
+                  const identity = asprakByUid.get(assignment.uid);
+                  const displayName = identity?.name ?? assignment.uid;
+                  return (
+                    <View key={assignment.id} style={styles.memberCard}>
+                      <View style={styles.avatar}>
+                        <Text style={styles.avatarText}>{getInitials(displayName)}</Text>
+                      </View>
+                      <View style={styles.memberCopy}>
+                        <Text style={styles.memberName} numberOfLines={1}>{displayName}</Text>
+                        <Text style={styles.muted} numberOfLines={1}>
+                          {identity ? `${identity.email} · ` : ''}
+                          {assignment.classIds.length} kelas · {assignment.scheduleIds.length} jadwal
+                        </Text>
+                      </View>
+                      <View style={styles.assignedBadge}>
+                        <Text style={styles.assignedBadgeText}>Aktif</Text>
+                      </View>
                     </View>
-                    <Text style={styles.selectLabel}>Ditugaskan</Text>
-                  </View>
-                )) : null}
+                  );
+                }) : null}
               </>
             )}
-
-            {feedback ? <Text style={styles.feedback}>{feedback}</Text> : null}
           </>
         ) : null}
       </ScrollView>
@@ -330,38 +449,197 @@ export default function LaboratoryMembersScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md },
-  parityBlock: {
-    gap: spacing.sm,
-    padding: spacing.md, backgroundColor: colors.primarySofter, borderRadius: radius.md,
+  segmented: {
+    flexDirection: 'row',
+    backgroundColor: colors.primarySofter,
+    borderRadius: radius.pill,
+    padding: 4,
+    gap: 4,
   },
-  parityLabel: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
-  viewRow: { flexDirection: 'row', gap: spacing.sm },
-  viewChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
-  viewChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
-  viewChipText: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 13 },
-  viewChipTextActive: { color: colors.primaryDark },
-  sectionTitle: { marginTop: spacing.sm, color: colors.text, fontFamily: fonts.bold, fontSize: 17 },
-  labList: { gap: spacing.sm },
-  labOption: { borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, backgroundColor: colors.surface, padding: spacing.md, gap: 3 },
-  labOptionSelected: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
-  labName: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
-  labMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
-  selectedText: { color: colors.primaryDark },
-  searchBox: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: spacing.sm, paddingHorizontal: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.borderStrong, borderRadius: radius.md },
-  searchInput: { flex: 1, minHeight: 46, color: colors.text, fontFamily: fonts.regular, fontSize: 14 },
-  addButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderRadius: radius.pill, backgroundColor: colors.primary },
-  pressed: { opacity: 0.85 },
-  addButtonText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
-  importButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: spacing.sm, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.primary, backgroundColor: colors.primarySofter },
-  importButtonText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
-  memberRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingHorizontal: spacing.md, borderBottomWidth: 1, borderBottomColor: colors.border },
-  memberCopy: { flex: 1, gap: 3 },
-  memberName: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 14 },
-  removeButton: { minHeight: 34, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.dangerBg, backgroundColor: colors.dangerBg },
-  disabled: { opacity: 0.6 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBtnActive: { backgroundColor: colors.primary },
+  segmentText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  segmentTextActive: { color: colors.textOnPrimary },
+  searchBox: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.pill,
+    ...shadows.card,
+  },
+  searchInput: {
+    flex: 1,
+    minHeight: 46,
+    color: colors.text,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+  },
+  filterGroup: { gap: spacing.sm },
+  filterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  parityPills: { flexDirection: 'row', gap: 6 },
+  parityChip: {
+    minHeight: 30,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+  },
+  parityChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
+  parityText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  parityTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+  labStrip: { gap: spacing.sm, paddingVertical: 2 },
+  labChip: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.surface,
+  },
+  labChipSelected: { borderColor: colors.primary, backgroundColor: colors.primary },
+  labChipName: { color: colors.text, fontFamily: fonts.bold, fontSize: 13 },
+  labChipMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  labChipTextSelected: { color: colors.textOnPrimary },
+  actionSection: {
+    gap: spacing.sm,
+  },
+  actionGrid: { flexDirection: 'row', gap: spacing.sm },
+  primaryActionTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    ...shadows.floating,
+  },
+  primaryActionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryActionTitle: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
+  primaryActionSub: { color: colors.primarySoft, fontFamily: fonts.regular, fontSize: 11 },
+  secondaryActionTile: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySofter,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+  },
+  secondaryActionIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  secondaryActionTitle: { color: colors.primaryDeep, fontFamily: fonts.bold, fontSize: 13 },
+  secondaryActionSub: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 11 },
+  primaryActionFull: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    backgroundColor: colors.primary,
+    ...shadows.floating,
+  },
+  primaryActionText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 14 },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySofter,
+  },
+  listHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  sectionTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 16 },
+  memberCard: {
+    minHeight: 68,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadows.card,
+  },
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySofter,
+  },
+  avatarText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 14 },
+  memberCopy: { flex: 1, gap: 2 },
+  memberName: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
+  removeButton: {
+    minHeight: 34,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerBg,
+  },
   removeText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 12 },
-  selectLabel: { color: colors.success, fontFamily: fonts.bold, fontSize: 12 },
+  assignedBadge: {
+    paddingHorizontal: spacing.md,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.successBg,
+  },
+  assignedBadgeText: { color: colors.success, fontFamily: fonts.bold, fontSize: 12 },
+  emptyCard: {
+    alignItems: 'center',
+    gap: spacing.xs,
+    padding: spacing.xl,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
+  pressed: { opacity: 0.85 },
+  disabled: { opacity: 0.6 },
   muted: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12, lineHeight: 18 },
-  feedback: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  feedback: { flex: 1, color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
   error: { color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13, lineHeight: 19 },
 });
