@@ -123,7 +123,9 @@ Aturan singkat: kode non-rute (komponen, hook, util) disimpan **di luar** `src/a
 - Keanggotaan laboratorium (`laboratoryMembers`) menyimpan `uid`, `role`, `laboratoryId`, dan `active`; nama/NIM praktikan diambil dari `studentDirectory` saat tampil.
 - Keanggotaan ganda pada laboratorium yang sama ditolak. Transfer menonaktifkan keanggotaan asal lalu mengaktifkan/membuat tujuan, tanpa mengubah enrollment, jadwal, sesi, atau riwayat lama.
 - Bulk impor praktikan memetakan `studentCode` ke `uid` lewat `studentDirectory`. Bulk dan single Asprak memerlukan direktori akun Asprak yang belum tersedia, sehingga single Asprak memakai UID manual dan bulk Asprak ditunda sampai kontrak direktori Asprak disepakati.
-- Dashboard history memakai data keuangan mock (`FineSummary`/`PaymentSummary`) sampai koleksi `fines`/`payments` dari Olive/Jura tersedia.
+- Karena `studentDirectory` hanya bisa dibaca dengan query ber-scope paritas (sesuai Firestore Rules), layar distribusi Aslab meminta Aslab memilih paritas semester (ganjil/genap) untuk memuat direktori; nilai default memakai `ACTIVE_ACADEMIC_TERM`.
+- Dashboard history memakai data keuangan mock sesuai kontrak `FineSummary`/`PaymentResult` sampai koleksi `fines` (Nadia) dan `payments` (Olivia) tersedia.
+- Layar distribusi dan history Aslab berada di `/aslab/manage/*` dan `/aslab/history` (konsisten dengan namespace Aslab Nabila), bukan `/assistant/*`.
 
 ### Aturan penghapusan data
 

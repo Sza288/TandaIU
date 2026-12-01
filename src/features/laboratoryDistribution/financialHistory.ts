@@ -1,4 +1,4 @@
-import type { FineSummary, PaymentSummary } from '../../types';
+import type { FineSummary, PaymentResult } from '../../types';
 
 export type FinancialHistoryMode = 'hari' | 'minggu' | 'bulan';
 
@@ -10,7 +10,7 @@ export type FinancialHistoryFilter = {
 
 export type FinancialHistoryData = {
   fines: FineSummary[];
-  payments: PaymentSummary[];
+  payments: PaymentResult[];
 };
 
 export type FinancialHistoryListener = (data: FinancialHistoryData) => void;
@@ -22,102 +22,129 @@ function daysAgo(days: number, now = new Date()): string {
   return date.toISOString();
 }
 
+const MOCK_DIRECTORY: Record<string, { name: string; studentCode: string }> = {
+  'uid-1': { name: 'Aisyah Putri', studentCode: '24060124120001' },
+  'uid-2': { name: 'Bima Saputra', studentCode: '24060124120002' },
+  'uid-3': { name: 'Citra Lestari', studentCode: '24060124120003' },
+  'uid-4': { name: 'Dimas Anggara', studentCode: '24060124120004' },
+  'uid-5': { name: 'Eka Wulandari', studentCode: '24060124120005' },
+  'uid-6': { name: 'Fajar Ramadhan', studentCode: '24060124120006' },
+};
+
+export function resolveMockStudentName(uid: string): string {
+  return MOCK_DIRECTORY[uid]?.name ?? uid;
+}
+
 export function buildMockFinancialHistory(now = new Date()): FinancialHistoryData {
   const fines: FineSummary[] = [
     {
       fineId: 'session-1_uid-1',
+      uid: 'uid-1',
       sessionId: 'session-1',
-      praktikanId: 'uid-1',
-      praktikanName: 'Aisyah Putri',
+      attendanceId: 'session-1_uid-1',
       amount: 25000,
       currency: 'IDR',
       status: 'unpaid',
       createdAt: daysAgo(1, now),
+      reason: 'Keterlambatan presensi',
     },
     {
       fineId: 'session-2_uid-2',
+      uid: 'uid-2',
       sessionId: 'session-2',
-      praktikanId: 'uid-2',
-      praktikanName: 'Bima Saputra',
+      attendanceId: 'session-2_uid-2',
       amount: 15000,
       currency: 'IDR',
       status: 'paid',
       createdAt: daysAgo(4, now),
+      reason: 'Keterlambatan presensi',
     },
     {
       fineId: 'session-3_uid-3',
+      uid: 'uid-3',
       sessionId: 'session-3',
-      praktikanId: 'uid-3',
-      praktikanName: 'Citra Lestari',
+      attendanceId: 'session-3_uid-3',
       amount: 30000,
       currency: 'IDR',
       status: 'pending',
       createdAt: daysAgo(9, now),
+      reason: 'Keterlambatan presensi',
     },
     {
       fineId: 'session-4_uid-4',
+      uid: 'uid-4',
       sessionId: 'session-4',
-      praktikanId: 'uid-4',
-      praktikanName: 'Dimas Anggara',
+      attendanceId: 'session-4_uid-4',
       amount: 20000,
       currency: 'IDR',
       status: 'failed',
       createdAt: daysAgo(16, now),
+      reason: 'Keterlambatan presensi',
     },
     {
       fineId: 'session-5_uid-5',
+      uid: 'uid-5',
       sessionId: 'session-5',
-      praktikanId: 'uid-5',
-      praktikanName: 'Eka Wulandari',
+      attendanceId: 'session-5_uid-5',
       amount: 10000,
       currency: 'IDR',
       status: 'paid',
       createdAt: daysAgo(22, now),
+      reason: 'Keterlambatan presensi',
     },
     {
       fineId: 'session-6_uid-6',
+      uid: 'uid-6',
       sessionId: 'session-6',
-      praktikanId: 'uid-6',
-      praktikanName: 'Fajar Ramadhan',
+      attendanceId: 'session-6_uid-6',
       amount: 35000,
       currency: 'IDR',
       status: 'unpaid',
       createdAt: daysAgo(33, now),
+      reason: 'Keterlambatan presensi',
     },
   ];
 
-  const payments: PaymentSummary[] = [
+  const payments: PaymentResult[] = [
     {
       paymentId: 'payment-1',
       fineId: 'session-2_uid-2',
+      uid: 'uid-2',
+      sessionId: 'session-2',
       amount: 15000,
       currency: 'IDR',
       status: 'success',
-      createdAt: daysAgo(3, now),
+      updatedAt: daysAgo(3, now),
     },
     {
       paymentId: 'payment-2',
       fineId: 'session-3_uid-3',
+      uid: 'uid-3',
+      sessionId: 'session-3',
       amount: 30000,
       currency: 'IDR',
       status: 'pending',
-      createdAt: daysAgo(8, now),
+      updatedAt: daysAgo(8, now),
     },
     {
       paymentId: 'payment-3',
       fineId: 'session-4_uid-4',
+      uid: 'uid-4',
+      sessionId: 'session-4',
       amount: 20000,
       currency: 'IDR',
       status: 'failed',
-      createdAt: daysAgo(15, now),
+      updatedAt: daysAgo(15, now),
     },
     {
       paymentId: 'payment-4',
       fineId: 'session-5_uid-5',
+      uid: 'uid-5',
+      sessionId: 'session-5',
       amount: 10000,
       currency: 'IDR',
       status: 'success',
-      createdAt: daysAgo(21, now),
+      updatedAt: daysAgo(21, now),
     },
   ];
 
@@ -142,7 +169,7 @@ export function filterFinancialHistory(
 
   return {
     fines: data.fines.filter((item) => inRange(item.createdAt)),
-    payments: data.payments.filter((item) => inRange(item.createdAt)),
+    payments: data.payments.filter((item) => inRange(item.updatedAt)),
   };
 }
 
@@ -152,7 +179,7 @@ export function subscribeToFinancialHistory(
   _onError?: FinancialHistoryErrorHandler,
 ): () => void {
   // Mock contract: data dibangun lokal sampai adapter fines/payments nyata dari
-  // Olive/Jura tersedia.
+  // Nadia/Olivia tersedia.
   onData(filterFinancialHistory(buildMockFinancialHistory(), filter));
   return () => undefined;
 }

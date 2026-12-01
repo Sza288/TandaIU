@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,10 +12,12 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenHeader from '../../components/ScreenHeader';
-import { useAuthSession } from '../auth/AuthSessionContext';
+import { ACTIVE_ACADEMIC_TERM } from '../../config/academicTerm';
 import { useEligiblePraktikans } from '../../hooks/useLaboratoryMembers';
 import { createLaboratoryMember } from '../../services/laboratoryMembershipService';
 import { colors, fonts, radius, spacing } from '../../theme';
+import type { AcademicTerm } from '../../types';
+import { goBackOr } from '../crud/crud.utils';
 import {
   buildPraktikanTemplateCsv,
   findDuplicateKeys,
@@ -36,11 +38,9 @@ export default function BulkImportScreen() {
   const modeRaw = Array.isArray(params.mode) ? params.mode[0] : params.mode;
   const mode = modeRaw === 'asprak' ? 'asprak' : 'praktikan';
 
-  const authSession = useAuthSession();
-  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
-  const parity = profile?.role === 'asisten' ? profile.assistantSemesterParity : undefined;
+  const [parity, setParity] = useState<AcademicTerm>(ACTIVE_ACADEMIC_TERM);
 
-  const directory = useEligiblePraktikans(parity ? { semesterParity: parity } : undefined);
+  const directory = useEligiblePraktikans({ semesterParity: parity });
 
   const [step, setStep] = useState<Step>(1);
   const [text, setText] = useState('');
@@ -123,11 +123,35 @@ export default function BulkImportScreen() {
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
-        eyebrow="Anggota Laboratorium"
+        eyebrow="Manajemen Laboratorium"
         title="Impor Praktikan"
-        onBack={() => router.back()}
+        onBack={() => goBackOr(router, '/aslab' as Href)}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        {!isAsprak ? (
+          <View style={styles.parityBlock}>
+            <Text style={styles.parityLabel}>Semester praktikan</Text>
+            <View style={styles.parityRow}>
+              {(['ganjil', 'genap'] as const).map((item) => {
+                const active = item === parity;
+                return (
+                  <Pressable
+                    key={item}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    onPress={() => setParity(item)}
+                    style={[styles.parityChip, active && styles.parityChipActive]}
+                  >
+                    <Text style={[styles.parityChipText, active && styles.parityChipTextActive]}>
+                      {item === 'ganjil' ? 'Ganjil' : 'Genap'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         {isAsprak ? (
           <View style={styles.warning}>
             <Ionicons name="construct-outline" size={18} color={colors.warning} />
@@ -305,6 +329,13 @@ export default function BulkImportScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   content: { padding: spacing.lg, paddingBottom: spacing.xxxl, gap: spacing.md },
+  parityBlock: { gap: spacing.sm, padding: spacing.md, backgroundColor: colors.primarySofter, borderRadius: radius.md },
+  parityLabel: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 13 },
+  parityRow: { flexDirection: 'row', gap: spacing.sm },
+  parityChip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: spacing.md, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.borderStrong, backgroundColor: colors.surface },
+  parityChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
+  parityChipText: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 13 },
+  parityChipTextActive: { color: colors.primaryDark },
   warning: {
     flexDirection: 'row', alignItems: 'center', gap: spacing.sm,
     padding: spacing.md, backgroundColor: colors.warningBg, borderRadius: radius.md,

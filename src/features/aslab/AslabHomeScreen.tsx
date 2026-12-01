@@ -164,6 +164,16 @@ export default function AslabHomeScreen() {
             label="Kelola enrollment"
             onPress={() => router.push('/aslab/enrollments' as Href)}
           />
+          <ActionButton
+            icon="people-circle-outline"
+            label="Distribusi anggota"
+            onPress={() => router.push('/aslab/manage/laboratory-members' as Href)}
+          />
+          <ActionButton
+            icon="time-outline"
+            label="Riwayat laboratorium"
+            onPress={() => router.push('/aslab/history' as Href)}
+          />
         </View>
 
         {!dashboard.loading && !dashboard.error && visibleLabs.length === 0 ? (

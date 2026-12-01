@@ -87,13 +87,19 @@ export function describeMembershipListenerError(error: unknown): string {
   return 'Data keanggotaan laboratorium tidak dapat dimuat. Coba lagi.';
 }
 
-async function assertAuthorizedAssistant(): Promise<void> {
+function requireAuthenticatedAslab(): string {
   const user = auth.currentUser;
-  if (!user) throw new Error('Sesi Aslab belum tersedia.');
-  const token = await user.getIdTokenResult();
-  const parity = token.claims.assistantSemesterParity;
-  if (parity !== 'ganjil' && parity !== 'genap') {
-    throw new Error('Penugasan semester akun Aslab belum dikonfigurasi.');
+  if (!user) throw new Error('Sesi Aslab tidak tersedia.');
+  return user.uid;
+}
+
+async function assertActorIsActiveAslab(
+  transaction: Transaction,
+  uid: string,
+): Promise<void> {
+  const actorSnapshot = await transaction.get(doc(db, 'users', uid));
+  if (actorSnapshot.data()?.role !== 'aslab' || actorSnapshot.data()?.active === false) {
+    throw new Error('Fitur ini hanya tersedia untuk Aslab aktif.');
   }
 }
 
@@ -178,12 +184,13 @@ export async function createLaboratoryMember(args: {
   uid: string;
   role: LaboratoryMemberRole;
 }): Promise<void> {
-  await assertAuthorizedAssistant();
+  const actorUid = requireAuthenticatedAslab();
 
   const { laboratoryId, uid, role } = args;
   const reference = doc(db, COLLECTIONS.laboratoryMembers, `${laboratoryId}_${uid}`);
 
   await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
     await assertActiveLaboratory(transaction, laboratoryId);
 
     if (role === 'praktikan') {
@@ -216,7 +223,7 @@ export async function removeLaboratoryMember(args: {
   laboratoryId: string;
   uid: string;
 }): Promise<void> {
-  await assertAuthorizedAssistant();
+  const actorUid = requireAuthenticatedAslab();
 
   const reference = doc(
     db,
@@ -225,6 +232,7 @@ export async function removeLaboratoryMember(args: {
   );
 
   await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
     const memberSnapshot = await transaction.get(reference);
     if (!memberSnapshot.exists()) {
       throw new Error('Keanggotaan sudah tidak ada.');
@@ -242,7 +250,7 @@ export async function transferLaboratoryMember(args: {
   toLaboratoryId: string;
   role: LaboratoryMemberRole;
 }): Promise<void> {
-  await assertAuthorizedAssistant();
+  const actorUid = requireAuthenticatedAslab();
 
   const { uid, fromLaboratoryId, toLaboratoryId, role } = args;
   if (fromLaboratoryId === toLaboratoryId) {
@@ -261,6 +269,7 @@ export async function transferLaboratoryMember(args: {
   );
 
   await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
     const [fromSnapshot, toSnapshot] = await Promise.all([
       transaction.get(fromReference),
       transaction.get(toReference),
@@ -296,12 +305,13 @@ export async function createAsprakAssignment(args: {
   classIds: string[];
   scheduleIds: string[];
 }): Promise<void> {
-  await assertAuthorizedAssistant();
+  const actorUid = requireAuthenticatedAslab();
 
   const { laboratoryId, uid, classIds, scheduleIds } = args;
   const reference = doc(db, COLLECTIONS.asprakAssignments, `${laboratoryId}_${uid}`);
 
   await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
     await assertActiveLaboratory(transaction, laboratoryId);
 
     const assignmentSnapshot = await transaction.get(reference);
@@ -328,7 +338,7 @@ export async function removeAsprakAssignment(args: {
   laboratoryId: string;
   uid: string;
 }): Promise<void> {
-  await assertAuthorizedAssistant();
+  const actorUid = requireAuthenticatedAslab();
 
   const reference = doc(
     db,
@@ -337,6 +347,7 @@ export async function removeAsprakAssignment(args: {
   );
 
   await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
     const assignmentSnapshot = await transaction.get(reference);
     if (!assignmentSnapshot.exists()) {
       throw new Error('Penugasan Asprak sudah tidak ada.');
