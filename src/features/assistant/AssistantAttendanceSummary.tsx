@@ -8,6 +8,7 @@ import {
   calculateAttendanceStats,
   deriveAttendanceRecap,
 } from './assistant.utils';
+import LateStatusBadge from './LateStatusBadge';
 
 type Props = {
   sessionId: string;
@@ -36,6 +37,15 @@ export default function AssistantAttendanceSummary({
     () => calculateAttendanceStats(recapItems),
     [recapItems]
   );
+
+  const attendanceByPraktikanId = useMemo(() => {
+    const map = new Map<string, Attendance>();
+    for (const record of attendances) {
+      if (record.sessionId !== sessionId) continue;
+      if (!map.has(record.praktikanId)) map.set(record.praktikanId, record);
+    }
+    return map;
+  }, [attendances, sessionId]);
 
   return (
     <View style={styles.container}>
@@ -90,6 +100,7 @@ export default function AssistantAttendanceSummary({
             {recapItems.map((item: AttendanceRecapItem) => {
               const isPresent = item.status === 'hadir';
               const isExcused = item.status === 'izin' || item.status === 'sakit';
+              const attendance = attendanceByPraktikanId.get(item.praktikanId);
               const statusLabel = item.status === 'hadir'
                 ? 'Hadir'
                 : item.status === 'sakit'
@@ -151,6 +162,12 @@ export default function AssistantAttendanceSummary({
                     {item.formattedTime && (
                       <Text style={styles.timeText}>{item.formattedTime}</Text>
                     )}
+                    {isPresent ? (
+                      <LateStatusBadge
+                        lateStatus={attendance?.lateStatus}
+                        graceDeadlineAt={attendance?.graceDeadlineAt}
+                      />
+                    ) : null}
                   </View>
                 </View>
               );
@@ -303,7 +320,7 @@ const styles = StyleSheet.create({
   participantCode: {
     color: colors.textSecondary,
     fontFamily: fonts.regular,
-    fontSize: 11,
+    fontSize: 12,
   },
   statusCol: {
     alignItems: 'flex-end',
@@ -328,7 +345,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontFamily: fonts.bold,
-    fontSize: 11,
+    fontSize: 12,
   },
   badgeTextHadir: {
     color: '#15803d',
@@ -342,6 +359,6 @@ const styles = StyleSheet.create({
   timeText: {
     color: colors.textSecondary,
     fontFamily: fonts.regular,
-    fontSize: 10,
+    fontSize: 12,
   },
 });

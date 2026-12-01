@@ -10,6 +10,7 @@ import type {
   MonitoringPermitStatus,
   SessionEnrollmentRoster,
 } from './attendanceMonitoring';
+import LateStatusBadge from './LateStatusBadge';
 
 type Props = {
   items: readonly AttendanceMonitoringItem[];
@@ -179,6 +180,13 @@ export default function SessionAttendanceMonitor({
                       ? ` · Jarak ${Math.round(attendance.distanceMeters)} m`
                       : ''}
                   </Text>
+                ) : null}
+
+                {item.status === 'hadir' ? (
+                  <LateStatusBadge
+                    lateStatus={attendance?.lateStatus}
+                    graceDeadlineAt={attendance?.graceDeadlineAt}
+                  />
                 ) : null}
 
                 {item.permitStatus ? (
