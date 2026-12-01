@@ -13,7 +13,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path } from 'react-native-svg';
 import { useAuthSession } from '../features/auth/AuthSessionContext';
 import { getDashboardPath } from '../features/auth/authTypes';
-import { colors, fonts } from '../theme';
+import { colors, fonts, radius } from '../theme';
 
 type MainTab = 'beranda' | 'jadwal' | 'presensi' | 'riwayat' | 'profil';
 type IconName = keyof typeof Ionicons.glyphMap;
@@ -35,13 +35,20 @@ const PRAKTIKAN_TABS: TabDef[] = [
 ];
 
 const BAR_HEIGHT = 64;
-const BAR_RADIUS = 14;
-const SIDE_PAD = 14;
-const NOTCH_HALF_WIDTH = 30;
-const NOTCH_DEPTH = 28;
+const BAR_RADIUS = 18;
+const SIDE_PAD = 12;
+const NOTCH_HALF_WIDTH = 34;
+const NOTCH_DEPTH = 30;
 const BUBBLE_SIZE = 46;
+const CENTER_FAB_SIZE = 64;
 
-function buildNotchPath(width: number, height: number, cx: number | null): string {
+function buildNotchPath(
+  width: number,
+  height: number,
+  cx: number | null,
+  notchHalfWidth = NOTCH_HALF_WIDTH,
+  notchDepth = NOTCH_DEPTH,
+): string {
   const r = BAR_RADIUS;
   if (cx === null || width < 160) {
     return [
@@ -58,15 +65,15 @@ function buildNotchPath(width: number, height: number, cx: number | null): strin
     ].join(' ');
   }
 
-  const safeCx = Math.max(r + NOTCH_HALF_WIDTH, Math.min(width - r - NOTCH_HALF_WIDTH, cx));
-  const left = safeCx - NOTCH_HALF_WIDTH;
-  const right = safeCx + NOTCH_HALF_WIDTH;
+  const safeCx = Math.max(r + notchHalfWidth, Math.min(width - r - notchHalfWidth, cx));
+  const left = safeCx - notchHalfWidth;
+  const right = safeCx + notchHalfWidth;
 
   return [
     `M ${r} 0`,
     `L ${left} 0`,
-    `C ${left + 12} 0, ${safeCx - 20} ${NOTCH_DEPTH}, ${safeCx} ${NOTCH_DEPTH}`,
-    `C ${safeCx + 20} ${NOTCH_DEPTH}, ${right - 12} 0, ${right} 0`,
+    `C ${left + 14} 0, ${safeCx - 22} ${notchDepth}, ${safeCx} ${notchDepth}`,
+    `C ${safeCx + 22} ${notchDepth}, ${right - 14} 0, ${right} 0`,
     `L ${width - r} 0`,
     `Q ${width} 0 ${width} ${r}`,
     `L ${width} ${height - r}`,
@@ -133,10 +140,18 @@ export default function BottomNav() {
   const activeIndex = tabs.findIndex((t) => t.key === active);
   const innerWidth = Math.max(160, barWidth - SIDE_PAD * 2);
   const tabWidth = innerWidth / tabs.length;
-  const notchCenter = activeIndex >= 0 ? SIDE_PAD + (activeIndex + 0.5) * tabWidth : null;
-  const safeNotchCenter = notchCenter !== null
-    ? Math.max(BAR_RADIUS + NOTCH_HALF_WIDTH, Math.min(barWidth - BAR_RADIUS - NOTCH_HALF_WIDTH, notchCenter))
+
+  const staffNotchCenter = !isPraktikan && activeIndex >= 0
+    ? SIDE_PAD + (activeIndex + 0.5) * tabWidth
     : null;
+  const safeStaffNotchCenter = staffNotchCenter !== null
+    ? Math.max(
+      BAR_RADIUS + NOTCH_HALF_WIDTH,
+      Math.min(barWidth - BAR_RADIUS - NOTCH_HALF_WIDTH, staffNotchCenter),
+    )
+    : null;
+
+  const centerX = barWidth / 2;
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
@@ -206,19 +221,38 @@ export default function BottomNav() {
           style={styles.svgBg}
         >
           <Path
-            d={buildNotchPath(barWidth, BAR_HEIGHT, safeNotchCenter)}
+            d={
+              isPraktikan
+                ? buildNotchPath(barWidth, BAR_HEIGHT, centerX, 46, 48)
+                : buildNotchPath(barWidth, BAR_HEIGHT, safeStaffNotchCenter)
+            }
             fill={colors.surface}
             stroke="rgba(43, 18, 32, 0.08)"
             strokeWidth={1}
           />
         </Svg>
 
-        {activeTabDef && safeNotchCenter !== null ? (
+        {isPraktikan ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: active === 'presensi' }}
+            accessibilityLabel="Presensi"
+            onPress={() => handlePress('presensi')}
+            style={({ pressed }) => [
+              styles.centerFab,
+              { left: centerX - CENTER_FAB_SIZE / 2 },
+              active === 'presensi' && styles.centerFabActive,
+              pressed && styles.centerFabPressed,
+            ]}
+          >
+            <Ionicons name="qr-code" size={30} color={colors.textOnPrimary} />
+          </Pressable>
+        ) : activeTabDef && safeStaffNotchCenter !== null ? (
           <View
             pointerEvents="none"
             style={[
               styles.floatingBubble,
-              { left: safeNotchCenter - BUBBLE_SIZE / 2 },
+              { left: safeStaffNotchCenter - BUBBLE_SIZE / 2 },
             ]}
           >
             <View style={styles.floatingBubbleInner}>
@@ -230,6 +264,30 @@ export default function BottomNav() {
         <View style={styles.tabRow}>
           {tabs.map((tab) => {
             const isActive = tab.key === active;
+
+            if (isPraktikan && tab.key === 'presensi') {
+              return (
+                <Pressable
+                  key={tab.key}
+                  style={styles.centerSlotSpacer}
+                  onPress={() => handlePress('presensi')}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                  accessibilityLabel={tab.label}
+                >
+                  <Text
+                    style={[
+                      styles.label,
+                      isActive && styles.labelActivePraktikan,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {tab.label}
+                  </Text>
+                </Pressable>
+              );
+            }
+
             return (
               <Pressable
                 key={tab.key}
@@ -239,13 +297,24 @@ export default function BottomNav() {
                 accessibilityState={{ selected: isActive }}
                 accessibilityLabel={tab.label}
               >
-                {isActive ? (
+                {isPraktikan ? (
+                  <View style={[styles.praktikanIconWrap, isActive && styles.praktikanIconWrapActive]}>
+                    <Ionicons
+                      name={isActive ? tab.activeIcon : tab.icon}
+                      size={20}
+                      color={isActive ? colors.primary : colors.inkMuted}
+                    />
+                  </View>
+                ) : isActive ? (
                   <View style={styles.activeSpacer} />
                 ) : (
                   <Ionicons name={tab.icon} size={21} color={colors.inkMuted} />
                 )}
                 <Text
-                  style={[styles.label, isActive && styles.labelActive]}
+                  style={[
+                    styles.label,
+                    isActive && (isPraktikan ? styles.labelActivePraktikan : styles.labelActive),
+                  ]}
                   numberOfLines={1}
                 >
                   {tab.label}
@@ -262,7 +331,7 @@ export default function BottomNav() {
 const styles = StyleSheet.create({
   wrapper: {
     paddingHorizontal: 16,
-    paddingTop: 22,
+    paddingTop: 26,
     backgroundColor: 'transparent',
   },
   barShell: {
@@ -278,6 +347,38 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     left: 0,
+  },
+  centerFab: {
+    position: 'absolute',
+    top: -22,
+    width: CENTER_FAB_SIZE,
+    height: CENTER_FAB_SIZE,
+    borderRadius: CENTER_FAB_SIZE / 2,
+    backgroundColor: colors.primary,
+    borderWidth: 4,
+    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.34,
+    shadowRadius: 12,
+    elevation: 12,
+    zIndex: 10,
+  },
+  centerFabActive: {
+    backgroundColor: colors.primaryDark,
+  },
+  centerFabPressed: {
+    backgroundColor: colors.primaryDark,
+    transform: [{ scale: 0.94 }],
+  },
+  centerSlotSpacer: {
+    flex: 1.15,
+    height: BAR_HEIGHT,
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingBottom: 6,
   },
   floatingBubble: {
     position: 'absolute',
@@ -315,12 +416,22 @@ const styles = StyleSheet.create({
     height: BAR_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3,
-    paddingTop: 6,
+    gap: 2,
+    paddingTop: 4,
     paddingBottom: 6,
   },
   itemPressed: {
     opacity: 0.75,
+  },
+  praktikanIconWrap: {
+    width: 34,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  praktikanIconWrapActive: {
+    backgroundColor: colors.primarySofter,
   },
   activeSpacer: {
     height: 22,
@@ -332,6 +443,10 @@ const styles = StyleSheet.create({
   },
   labelActive: {
     color: colors.ink,
+    fontFamily: fonts.bold,
+  },
+  labelActivePraktikan: {
+    color: colors.primaryDark,
     fontFamily: fonts.bold,
   },
 });
