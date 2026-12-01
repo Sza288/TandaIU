@@ -11,10 +11,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthSession } from '../../../features/auth/AuthSessionContext';
+import { isAsprakAuthorizedForSession } from '../../../features/assistant/attendanceMonitoring';
+import SessionAttendanceMonitor from '../../../features/assistant/SessionAttendanceMonitor';
 import AttendanceSummary from '../../../components/AttendanceSummary';
 import ConfirmationModal from '../../../components/ConfirmationModal';
 import ScreenHeader from '../../../components/ScreenHeader';
 import StatusBadge from '../../../components/StatusBadge';
+import { useAttendanceMonitoring } from '../../../hooks/useAttendanceMonitoring';
 import {
   attendanceServiceMode,
   cancelAttendance,
@@ -49,9 +52,11 @@ export default function AssistantAttendanceDetailScreen() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [cancelRecord, setCancelRecord] = useState<AttendanceRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
-  const canManageAttendance = Boolean(
-    profile?.role === 'asisten' && profile.uid && session?.assistantUid === profile.uid,
-  );
+  const [cancellingAttendanceId, setCancellingAttendanceId] = useState<string | null>(null);
+  const canManageAttendance = isAsprakAuthorizedForSession(profile, session);
+  const monitoring = useAttendanceMonitoring({
+    sessionId: session?.id ?? sessionId ?? null,
+  });
 
   useEffect(() => {
     if (!sessionId) return;
@@ -108,19 +113,26 @@ export default function AssistantAttendanceDetailScreen() {
   };
 
   const handleConfirmCancel = async () => {
-    if (!session || !cancelRecord || submitting) return;
-    setSubmitting(true);
+    if (!session || !cancelRecord || submitting || cancellingAttendanceId || !canManageAttendance) {
+      return;
+    }
     const record = cancelRecord;
     setCancelRecord(null);
-    const result = await cancelAttendance(session.id, record.id, cancelReason);
-    setSubmitting(false);
-    setCancelReason('');
-    setFeedback({
-      tone: result.ok ? 'success' : 'error',
-      message: result.ok
-        ? `Presensi ${record.praktikanName} dibatalkan.`
-        : result.reason ?? 'Pembatalan presensi tidak berhasil.',
-    });
+    setSubmitting(true);
+    setCancellingAttendanceId(record.id);
+    try {
+      const result = await cancelAttendance(session.id, record.id, cancelReason);
+      setCancelReason('');
+      setFeedback({
+        tone: result.ok ? 'success' : 'error',
+        message: result.ok
+          ? `Presensi ${record.praktikanName} dibatalkan.`
+          : result.reason ?? 'Pembatalan presensi tidak berhasil.',
+      });
+    } finally {
+      setCancellingAttendanceId(null);
+      setSubmitting(false);
+    }
   };
 
   const actionLabel = session?.status === 'terjadwal'
@@ -269,6 +281,23 @@ export default function AssistantAttendanceDetailScreen() {
               </Pressable>
             </View>
 
+            <SessionAttendanceMonitor
+              items={monitoring.items}
+              stats={monitoring.stats}
+              roster={monitoring.roster}
+              loading={monitoring.loading}
+              error={monitoring.error}
+              canManageAttendance={canManageAttendance}
+              cancellingAttendanceId={cancellingAttendanceId}
+              onRetry={monitoring.retry}
+              onRequestCancel={canManageAttendance
+                ? (record) => {
+                  setCancelRecord(record);
+                  setCancelReason('');
+                }
+                : undefined}
+            />
+
             <AttendanceSummary
               sessionId={session.id}
               title="Rekap Presensi Realtime"
@@ -302,7 +331,7 @@ export default function AssistantAttendanceDetailScreen() {
         title="Batalkan presensi praktikan?"
         message={
           cancelRecord
-            ? `Presensi ${cancelRecord.praktikanName} akan diubah menjadi dibatalkan dan tidak dihitung hadir.`
+            ? `Presensi ${cancelRecord.praktikanName} akan diubah menjadi dibatalkan dan tidak dihitung hadir (dampak pada tagihan denda menunggu keputusan K-01).`
             : 'Presensi akan dibatalkan.'
         }
         confirmLabel="Batalkan Presensi"
