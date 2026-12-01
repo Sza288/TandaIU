@@ -12,6 +12,21 @@ export type EligiblePraktikan = {
   semesterParity: 'ganjil' | 'genap';
 };
 
+export type EligibleAsprak = {
+  uid: string;
+  name: string;
+  email: string;
+  semesterParity?: 'ganjil' | 'genap';
+};
+
+export type ListEligibleAspraksArgs = {
+  laboratoryId?: string;
+};
+
+export interface AsprakDirectoryReader {
+  listEligibleAspraks(args?: ListEligibleAspraksArgs): Promise<EligibleAsprak[]>;
+}
+
 export type ListEligiblePraktikansArgs = {
   laboratoryId?: string;
   courseId?: string;
@@ -83,6 +98,40 @@ export const praktikanDirectoryReader: PraktikanDirectoryReader = {
           .filter(Boolean),
       );
       records = records.filter((record) => !memberUids.has(record.uid));
+    }
+
+    return records.sort((a, b) => a.name.localeCompare(b.name, 'id'));
+  },
+};
+
+export const asprakDirectoryReader: AsprakDirectoryReader = {
+  async listEligibleAspraks(args) {
+    const directorySnapshot = await getDocs(collection(db, COLLECTIONS.asprakDirectory));
+
+    let records: EligibleAsprak[] = directorySnapshot.docs.flatMap((item) => {
+      const data = item.data();
+      if (data.active === false) return [];
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
+      const email = typeof data.email === 'string' ? data.email.trim() : '';
+      const semesterParity = parseSemesterParity(data.semesterParity) ?? undefined;
+      if (!name || !email) return [];
+      return [{ uid: item.id, name, email, semesterParity }];
+    });
+
+    if (args?.laboratoryId) {
+      const assignmentsSnapshot = await getDocs(
+        query(
+          collection(db, COLLECTIONS.asprakAssignments),
+          where('laboratoryId', '==', args.laboratoryId),
+        ),
+      );
+      const assignedUids = new Set(
+        assignmentsSnapshot.docs
+          .filter((item) => item.data().active !== false)
+          .map((item) => String(item.data().uid ?? '').trim())
+          .filter(Boolean),
+      );
+      records = records.filter((record) => !assignedUids.has(record.uid));
     }
 
     return records.sort((a, b) => a.name.localeCompare(b.name, 'id'));

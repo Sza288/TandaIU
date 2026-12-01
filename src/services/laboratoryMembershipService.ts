@@ -358,3 +358,56 @@ export async function removeAsprakAssignment(args: {
     });
   });
 }
+
+export async function transferAsprakAssignment(args: {
+  uid: string;
+  fromLaboratoryId: string;
+  toLaboratoryId: string;
+}): Promise<void> {
+  const actorUid = requireAuthenticatedAslab();
+
+  const { uid, fromLaboratoryId, toLaboratoryId } = args;
+  if (fromLaboratoryId === toLaboratoryId) {
+    throw new Error('Laboratorium asal dan tujuan tidak boleh sama.');
+  }
+
+  const fromReference = doc(
+    db,
+    COLLECTIONS.asprakAssignments,
+    `${fromLaboratoryId}_${uid}`,
+  );
+  const toReference = doc(
+    db,
+    COLLECTIONS.asprakAssignments,
+    `${toLaboratoryId}_${uid}`,
+  );
+
+  await runTransaction(db, async (transaction) => {
+    await assertActorIsActiveAslab(transaction, actorUid);
+    const [fromSnapshot, toSnapshot] = await Promise.all([
+      transaction.get(fromReference),
+      transaction.get(toReference),
+    ]);
+
+    if (!fromSnapshot.exists() || fromSnapshot.data().active === false) {
+      throw new Error('Asprak tidak aktif di laboratorium asal.');
+    }
+    await assertActiveLaboratory(transaction, toLaboratoryId);
+    if (toSnapshot.exists() && toSnapshot.data().active !== false) {
+      throw new Error('Asprak sudah ditugaskan di laboratorium tujuan.');
+    }
+
+    const fromData = fromSnapshot.data();
+    const now = new Date().toISOString();
+    transaction.update(fromReference, { active: false, updatedAt: now });
+    transaction.set(toReference, {
+      uid,
+      laboratoryId: toLaboratoryId,
+      classIds: isStringArray(fromData.classIds),
+      scheduleIds: isStringArray(fromData.scheduleIds),
+      active: true,
+      createdAt: toSnapshot.exists() ? toIso(toSnapshot.data().createdAt) || now : now,
+      updatedAt: now,
+    });
+  });
+}
