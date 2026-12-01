@@ -4,8 +4,10 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
   Dimensions,
   Linking,
+  PanResponder,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -51,8 +53,88 @@ type Feedback = {
   message: string;
 };
 
+const WINDOW_HEIGHT = Dimensions.get('window').height;
+const SHEET_HIDDEN_HEIGHT = 54;
+const SHEET_PEEK_HEIGHT = 186;
+const SHEET_EXPANDED_HEIGHT = Math.max(340, Math.min(480, Math.round(WINDOW_HEIGHT * 0.58)));
+
+type SheetSnap = 'hidden' | 'peek' | 'expanded';
+
+function snapToHeight(snap: SheetSnap): number {
+  if (snap === 'hidden') return SHEET_HIDDEN_HEIGHT;
+  if (snap === 'expanded') return SHEET_EXPANDED_HEIGHT;
+  return SHEET_PEEK_HEIGHT;
+}
+
 export default function PraktikanAttendanceScreen() {
   const insets = useSafeAreaInsets();
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('peek');
+  const [sheetController] = useState(() => {
+    const heightAnim = new Animated.Value(SHEET_PEEK_HEIGHT);
+    let currentHeight = SHEET_PEEK_HEIGHT;
+    let dragStartHeight = SHEET_PEEK_HEIGHT;
+
+    const animateTo = (nextSnap: SheetSnap, onSnap: (snap: SheetSnap) => void) => {
+      const target = snapToHeight(nextSnap);
+      currentHeight = target;
+      onSnap(nextSnap);
+      Animated.spring(heightAnim, {
+        toValue: target,
+        useNativeDriver: false,
+        tension: 70,
+        friction: 11,
+      }).start();
+    };
+
+    const panResponder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dy) > 6,
+      onPanResponderGrant: () => {
+        dragStartHeight = currentHeight;
+      },
+      onPanResponderMove: (_evt, gesture) => {
+        const next = Math.max(
+          SHEET_HIDDEN_HEIGHT,
+          Math.min(SHEET_EXPANDED_HEIGHT, dragStartHeight - gesture.dy),
+        );
+        heightAnim.setValue(next);
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        const releasedHeight = Math.max(
+          SHEET_HIDDEN_HEIGHT,
+          Math.min(SHEET_EXPANDED_HEIGHT, dragStartHeight - gesture.dy),
+        );
+        if (gesture.vy < -0.45) {
+          animateTo(releasedHeight > SHEET_PEEK_HEIGHT ? 'expanded' : 'peek', setSheetSnap);
+          return;
+        }
+        if (gesture.vy > 0.45) {
+          animateTo(releasedHeight < SHEET_PEEK_HEIGHT ? 'hidden' : 'peek', setSheetSnap);
+          return;
+        }
+        const snaps: SheetSnap[] = ['hidden', 'peek', 'expanded'];
+        const closest = snaps.reduce((best, candidate) =>
+          Math.abs(snapToHeight(candidate) - releasedHeight)
+            < Math.abs(snapToHeight(best) - releasedHeight)
+            ? candidate
+            : best,
+        );
+        animateTo(closest, setSheetSnap);
+      },
+    });
+
+    return { heightAnim, panResponder, animateTo };
+  });
+
+  const cycleSheet = () => {
+    if (sheetSnap === 'hidden') {
+      sheetController.animateTo('peek', setSheetSnap);
+    } else if (sheetSnap === 'peek') {
+      sheetController.animateTo('expanded', setSheetSnap);
+    } else {
+      sheetController.animateTo('hidden', setSheetSnap);
+    }
+  };
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
   const linkedSessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
@@ -84,8 +166,11 @@ export default function PraktikanAttendanceScreen() {
   const [permission, requestPermission] = useCameraPermissions();
   const [requestingPermission, setRequestingPermission] = useState(false);
   const [cameraError, setCameraError] = useState(false);
+  const [cameraZoom, setCameraZoom] = useState(0);
+  const [autofocusMode, setAutofocusMode] = useState<'on' | 'off'>('on');
+  const [focusPulse, setFocusPulse] = useState(false);
   const [qrBusy, setQrBusy] = useState(false);
-  const [qrStatus, setQrStatus] = useState<string>('Arahkan kamera ke QR presensi Asprak');
+  const [qrStatus, setQrStatus] = useState<string>('Arahkan kamera ke QR presensi Asisten');
   const [qrLocked, setQrLocked] = useState(false);
   const scanLockedRef = useRef(false);
   const permissionRequestedRef = useRef(false);
@@ -94,6 +179,32 @@ export default function PraktikanAttendanceScreen() {
   const [submittingSessionId, setSubmittingSessionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  const [scanLineAnim] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (!permission?.granted || cameraError || qrLocked || qrBusy) {
+      scanLineAnim.stopAnimation();
+      return;
+    }
+    scanLineAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanLineAnim, {
+          toValue: 1,
+          duration: 1900,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanLineAnim, {
+          toValue: 0,
+          duration: 1900,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [cameraError, permission?.granted, qrBusy, qrLocked, scanLineAnim]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 5_000);
@@ -210,7 +321,7 @@ export default function PraktikanAttendanceScreen() {
     scanLockedRef.current = false;
     setQrLocked(false);
     setCameraError(false);
-    setQrStatus('Arahkan kamera ke QR presensi Asprak');
+    setQrStatus('Arahkan kamera ke QR presensi Asisten');
   };
 
   const handleBarcodeScanned = useCallback(async ({ data }: BarcodeScanningResult) => {
@@ -391,26 +502,53 @@ export default function PraktikanAttendanceScreen() {
     router.replace('/praktikan');
   };
 
+  const triggerRefocus = () => {
+    setFocusPulse(true);
+    setAutofocusMode('off');
+    setTimeout(() => {
+      setAutofocusMode('on');
+    }, 120);
+    setTimeout(() => {
+      setFocusPulse(false);
+    }, 650);
+  };
+
+  const adjustZoom = (delta: number) => {
+    setCameraZoom((prev) => {
+      const next = Math.round((prev + delta) * 1000) / 1000;
+      return Math.max(0, Math.min(0.5, next));
+    });
+  };
+
+  const zoomPercent = Math.round((cameraZoom / 0.5) * 100);
+
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <ScrollView
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-      >
+      <View style={styles.mainArea}>
         <View style={styles.scannerStage}>
           {permission?.granted && !cameraError ? (
             <CameraView
               style={StyleSheet.absoluteFill}
               facing="back"
+              zoom={cameraZoom}
+              autofocus={autofocusMode}
               barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
               onBarcodeScanned={qrLocked || qrBusy ? undefined : (event) => void handleBarcodeScanned(event)}
               onMountError={() => setCameraError(true)}
             />
           ) : null}
 
-          <View style={[styles.scannerOverlay, { paddingTop: insets.top + spacing.md }]}>
+          <View
+            style={[
+              styles.scannerOverlay,
+              {
+                paddingTop: insets.top + spacing.md,
+                paddingBottom: SHEET_PEEK_HEIGHT + 16,
+              },
+            ]}
+          >
             <View style={styles.scannerTopBar}>
               <Pressable
                 accessibilityRole="button"
@@ -473,17 +611,77 @@ export default function PraktikanAttendanceScreen() {
               </View>
             ) : (
               <View style={styles.reticleWrap}>
-                <View style={styles.reticleBox}>
-                  <View style={[styles.corner, styles.cornerTL]} />
-                  <View style={[styles.corner, styles.cornerTR]} />
-                  <View style={[styles.corner, styles.cornerBL]} />
-                  <View style={[styles.corner, styles.cornerBR]} />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fokuskan kamera QR"
+                  onPress={triggerRefocus}
+                  style={styles.reticleBox}
+                >
+                  <View style={[styles.corner, styles.cornerTL, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerTR, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerBL, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerBR, focusPulse && styles.cornerFocus]} />
+                  {focusPulse ? (
+                    <View pointerEvents="none" style={styles.focusRing}>
+                      <Ionicons name="scan-outline" size={24} color={colors.textOnPrimary} />
+                    </View>
+                  ) : null}
+                  {!qrLocked && !qrBusy ? (
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.scanLine,
+                        {
+                          transform: [
+                            {
+                              translateY: scanLineAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [-94, 94],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
+                  ) : null}
                   {qrBusy ? <ActivityIndicator color={colors.textOnPrimary} size="large" /> : null}
-                </View>
+                </Pressable>
               </View>
             )}
 
             <View style={styles.scannerBottomWrap}>
+              {permission?.granted && !cameraError ? (
+                <View style={styles.zoomBar}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Perkecil zoom"
+                    onPress={() => adjustZoom(-0.05)}
+                    style={({ pressed }) => [styles.zoomStepBtn, pressed && styles.zoomBtnPressed]}
+                  >
+                    <Ionicons name="remove" size={14} color={colors.textOnPrimary} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset zoom ke 0 persen"
+                    onPress={() => setCameraZoom(0)}
+                    style={({ pressed }) => [
+                      styles.zoomPercentPill,
+                      cameraZoom > 0 && styles.zoomPresetBtnActive,
+                      pressed && styles.zoomBtnPressed,
+                    ]}
+                  >
+                    <Text style={styles.zoomPresetTextActive}>{zoomPercent}%</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Perbesar zoom"
+                    onPress={() => adjustZoom(0.05)}
+                    style={({ pressed }) => [styles.zoomStepBtn, pressed && styles.zoomBtnPressed]}
+                  >
+                    <Ionicons name="add" size={14} color={colors.textOnPrimary} />
+                  </Pressable>
+                </View>
+              ) : null}
               <View style={styles.scannerBottomBar}>
                 <View style={styles.scannerStatusPill}>
                   <Text style={styles.scannerStatusText} numberOfLines={1}>
@@ -504,20 +702,44 @@ export default function PraktikanAttendanceScreen() {
                   </Pressable>
                 ) : null}
               </View>
-              <View style={styles.scrollCue}>
-                <Ionicons name="chevron-up" size={14} color="rgba(255, 255, 255, 0.72)" />
-                <Text style={styles.scrollCueText}>Geser ke atas untuk Presensi Manual</Text>
-              </View>
             </View>
           </View>
         </View>
 
-        <View style={styles.manualSheet}>
-          <View style={styles.sheetGrabber} />
-
-          <View style={styles.sheetHeader}>
-            <Text style={styles.sectionTitle}>Presensi Manual</Text>
+        <Animated.View style={[styles.manualSheet, { height: sheetController.heightAnim }]}>
+          <View
+            style={styles.sheetDragArea}
+            {...sheetController.panResponder.panHandlers}
+          >
+            <View style={styles.sheetGrabber} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={
+                sheetSnap === 'hidden'
+                  ? 'Tampilkan presensi manual'
+                  : sheetSnap === 'peek'
+                    ? 'Perluas presensi manual'
+                    : 'Sembunyikan presensi manual'
+              }
+              onPress={cycleSheet}
+              style={styles.sheetHeader}
+            >
+              <Text style={styles.sectionTitle}>Presensi Manual</Text>
+              <View style={styles.sheetToggleBtn}>
+                <Ionicons
+                  name={sheetSnap === 'expanded' ? 'chevron-down' : 'chevron-up'}
+                  size={16}
+                  color={colors.primaryDark}
+                />
+              </View>
+            </Pressable>
           </View>
+
+          <ScrollView
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheetScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
 
           {attendanceServiceMode === 'mock' ? (
             <View style={styles.modeBanner}>
@@ -737,8 +959,9 @@ export default function PraktikanAttendanceScreen() {
               })}
             </View>
           )}
-        </View>
-      </ScrollView>
+          </ScrollView>
+        </Animated.View>
+      </View>
 
       <BottomNav />
 
@@ -759,13 +982,13 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.surface,
   },
-  scrollContent: {
-    flexGrow: 1,
-    backgroundColor: colors.surface,
-    paddingBottom: spacing.xxxl,
+  mainArea: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#191015',
   },
   scannerStage: {
-    height: Math.max(460, Math.round(Dimensions.get('window').height * 0.66)),
+    flex: 1,
     backgroundColor: '#191015',
     overflow: 'hidden',
     position: 'relative',
@@ -775,8 +998,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.md,
-    paddingBottom: 34,
-    backgroundColor: 'rgba(25, 16, 21, 0.38)',
+    backgroundColor: 'rgba(25, 16, 21, 0.36)',
   },
   scannerTopBar: {
     flexDirection: 'row',
@@ -816,6 +1038,7 @@ const styles = StyleSheet.create({
   reticleWrap: {
     alignItems: 'center',
     justifyContent: 'center',
+    gap: spacing.md,
   },
   reticleBox: {
     width: 232,
@@ -823,6 +1046,70 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
+  },
+  cornerFocus: {
+    borderColor: colors.textOnPrimary,
+  },
+  focusRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.85)',
+    backgroundColor: 'rgba(232, 64, 122, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(25, 16, 21, 0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  zoomStepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPercentPill: {
+    minWidth: 52,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPresetBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  zoomBtnPressed: {
+    opacity: 0.75,
+  },
+  zoomPresetTextActive: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  scanLine: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    height: 2.5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 4,
   },
   corner: {
     position: 'absolute',
@@ -951,27 +1238,55 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   manualSheet: {
-    flex: 1,
-    marginTop: -22,
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     backgroundColor: colors.surface,
+    overflow: 'hidden',
+    shadowColor: '#191015',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+  sheetDragArea: {
     paddingHorizontal: spacing.xxl,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xl,
-    gap: spacing.md,
+    paddingTop: 10,
+    paddingBottom: 8,
+    gap: 8,
+    backgroundColor: colors.surface,
   },
   sheetGrabber: {
     width: 38,
     height: 4,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(43, 18, 32, 0.14)',
+    backgroundColor: 'rgba(43, 18, 32, 0.16)',
     alignSelf: 'center',
   },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  sheetToggleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetScroll: {
+    flex: 1,
+  },
+  sheetScrollContent: {
+    paddingHorizontal: spacing.xxl,
+    paddingTop: 4,
+    paddingBottom: spacing.xxl,
+    gap: spacing.md,
   },
   sheetHeaderCopy: { flex: 1, gap: 2 },
   sectionTitle: {
