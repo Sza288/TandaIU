@@ -1,7 +1,11 @@
 import {
   buildPraktikanTemplateCsv,
+  createAsprakXlsxTemplate,
+  createPraktikanXlsxTemplate,
   findDuplicateKeys,
+  parseAsprakXlsx,
   parsePraktikanCsv,
+  parsePraktikanXlsx,
 } from './importTemplates';
 import {
   buildMockFinancialHistory,
@@ -33,6 +37,24 @@ describe('importTemplates', () => {
 
   it('builds a copyable template', () => {
     expect(buildPraktikanTemplateCsv()).toContain('studentCode,name,email,semester,laboratoryId');
+  });
+
+  it('creates and parses an Excel (.xlsx) praktikan template', () => {
+    const buffer = createPraktikanXlsxTemplate();
+    const rows = parsePraktikanXlsx(buffer);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].data.studentCode).toBe('24060124120001');
+    expect(rows[0].data.laboratoryId).toBe('lab-b');
+  });
+
+  it('creates and parses an Excel (.xlsx) asprak template', () => {
+    const buffer = createAsprakXlsxTemplate();
+    const rows = parseAsprakXlsx(buffer);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].error).toBeUndefined();
+    expect(rows[0].data.email).toBe('asprak1@tandaiu.com');
+    expect(rows[0].data.semesterParity).toBe('ganjil');
   });
 
   it('finds duplicated keys', () => {
