@@ -1,4 +1,4 @@
-﻿import {
+import {
   DEVICE_INSTALLATION_ID_STORAGE_KEY,
   DEVICE_PUSH_TOKEN_COLLECTION,
   buildDeviceTokenDocId,
