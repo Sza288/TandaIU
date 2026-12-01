@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,14 +13,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenHeader from '../../components/ScreenHeader';
 import { useSessions } from '../../hooks/useSessions';
-import {
-  submitQrAttendance,
-  validateAttendanceQr,
-} from '../../services/attendanceService';
 import { colors, fonts, radius, spacing } from '../../theme';
-import type { MutationResult } from '../../types';
-import { acquireDeviceLocation } from '../../utils/location';
-import { parseAttendanceQrPayload } from '../../utils/attendanceQr';
+import { parseAttendanceQrLink, parseAttendanceQrPayload } from '../../utils/attendanceQr';
 import { parseAttendanceLink } from '../../utils/attendanceLink';
 
 type Feedback = {
@@ -28,7 +22,6 @@ type Feedback = {
   message: string;
 };
 
-type RetryMode = 'scan' | 'location' | null;
 
 export default function PractikanQrScanScreen() {
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
@@ -37,12 +30,9 @@ export default function PractikanQrScanScreen() {
   const session = sessionResult.data.find((item) => item.id === sessionId);
   const [permission, requestPermission] = useCameraPermissions();
   const [requestingPermission, setRequestingPermission] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [retryMode, setRetryMode] = useState<RetryMode>(null);
-  const [pendingPayload, setPendingPayload] = useState<string | null>(null);
-  const [result, setResult] = useState<MutationResult | null>(null);
+  const [retryMode, setRetryMode] = useState<'scan' | null>(null);
   const permissionRequested = useRef(false);
   const scanLocked = useRef(false);
 
@@ -76,65 +66,8 @@ export default function PractikanQrScanScreen() {
     void requestCameraPermission();
   }, [permission, requestCameraPermission]);
 
-  const submitWithLocation = useCallback(async (payload: string) => {
-    if (!sessionId || busy) return;
-    setBusy(true);
-    setRetryMode(null);
-    setFeedback({ tone: 'info', message: 'QR terverifikasi. Mengambil lokasi perangkat...' });
-    const location = await acquireDeviceLocation();
-    if (!location.ok) {
-      setBusy(false);
-      setRetryMode('location');
-      setFeedback({ tone: 'error', message: location.reason });
-      return;
-    }
-
-    setFeedback({ tone: 'info', message: 'Memvalidasi lokasi dan menyimpan presensi di server...' });
-    let attendanceResult: MutationResult;
-    try {
-      attendanceResult = await submitQrAttendance(sessionId, payload, {
-        latitude: location.latitude,
-        longitude: location.longitude,
-        accuracyMeters: location.accuracyMeters,
-      });
-    } catch {
-      setBusy(false);
-      setPendingPayload(null);
-      setRetryMode('scan');
-      setFeedback({
-        tone: 'error',
-        message: 'Layanan presensi tidak merespons. Periksa koneksi lalu pindai ulang QR.',
-      });
-      return;
-    }
-    setBusy(false);
-    setResult(attendanceResult);
-    if (attendanceResult.ok) {
-      setPendingPayload(null);
-      const locationSummary = [
-        typeof attendanceResult.distanceMeters === 'number'
-          ? `jarak ${Math.round(attendanceResult.distanceMeters)} m`
-          : null,
-        typeof attendanceResult.accuracyMeters === 'number'
-          ? `akurasi ${Math.round(attendanceResult.accuracyMeters)} m`
-          : null,
-      ].filter((value): value is string => value !== null).join('; ');
-      setFeedback({
-        tone: 'success',
-        message: `Presensi QR berhasil.${locationSummary ? ` ${locationSummary}.` : ''}`,
-      });
-      return;
-    }
-    setPendingPayload(null);
-    setRetryMode('scan');
-    setFeedback({
-      tone: 'error',
-      message: attendanceResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.',
-    });
-  }, [busy, sessionId]);
-
   const handleBarcodeScanned = useCallback(async ({ data }: BarcodeScanningResult) => {
-    if (scanLocked.current || busy || !sessionId) return;
+    if (scanLocked.current || !sessionId) return;
     scanLocked.current = true;
 
     const linkedSessionId = parseAttendanceLink(data);
@@ -143,6 +76,12 @@ export default function PractikanQrScanScreen() {
         pathname: '/praktikan/attendance',
         params: { sessionId: linkedSessionId },
       });
+      return;
+    }
+
+    const linkedQr = parseAttendanceQrLink(data);
+    if (linkedQr) {
+      router.replace(`/praktikan/qr-checkin?sessionId=${encodeURIComponent(linkedQr.sessionId)}&token=${parseAttendanceQrPayload(linkedQr.qrPayload) ?? ''}` as Href);
       return;
     }
 
@@ -155,41 +94,15 @@ export default function PractikanQrScanScreen() {
       return;
     }
 
-    setBusy(true);
-    setFeedback({ tone: 'info', message: 'Memvalidasi QR dengan server...' });
-    let validation: Awaited<ReturnType<typeof validateAttendanceQr>>;
-    try {
-      validation = await validateAttendanceQr(sessionId, data);
-    } catch {
-      setBusy(false);
-      setRetryMode('scan');
-      setFeedback({
-        tone: 'error',
-        message: 'Layanan validasi QR tidak merespons. Periksa koneksi lalu coba lagi.',
-      });
-      return;
-    }
-    setBusy(false);
-    if (!validation.ok) {
-      setRetryMode('scan');
-      setFeedback({ tone: 'error', message: validation.reason });
-      return;
-    }
-
-    setPendingPayload(data);
-    await submitWithLocation(data);
-  }, [busy, sessionId, submitWithLocation]);
+    const token = parseAttendanceQrPayload(data);
+    if (!token) return;
+    router.replace(`/praktikan/qr-checkin?sessionId=${encodeURIComponent(sessionId)}&token=${token}` as Href);
+  }, [sessionId]);
 
   const handleRetry = () => {
-    if (retryMode === 'location' && pendingPayload) {
-      void submitWithLocation(pendingPayload);
-      return;
-    }
     scanLocked.current = false;
     setRetryMode(null);
-    setPendingPayload(null);
     setFeedback(null);
-    setResult(null);
     setCameraError(false);
   };
 
@@ -219,20 +132,7 @@ export default function PractikanQrScanScreen() {
           </Text>
         </View>
 
-        {result?.ok ? (
-          <View style={styles.messageCard}>
-            <Ionicons name="checkmark-circle" size={42} color={colors.success} />
-            <Text style={styles.messageTitle}>Presensi tercatat</Text>
-            <Text style={styles.messageText}>{feedback?.message}</Text>
-            <Pressable
-              accessibilityRole="button"
-              onPress={handleBack}
-              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
-            >
-              <Text style={styles.primaryButtonText}>Kembali ke Presensi</Text>
-            </Pressable>
-          </View>
-        ) : permission === null || requestingPermission ? (
+        {permission === null || requestingPermission ? (
           <View style={styles.messageCard}>
             <ActivityIndicator color={colors.primary} />
             <Text style={styles.messageText}>
@@ -305,12 +205,6 @@ export default function PractikanQrScanScreen() {
                 <View style={styles.scanCornerBottomLeft} />
                 <View style={styles.scanCornerBottomRight} />
               </View>
-              {busy ? (
-                <View style={styles.cameraOverlay}>
-                  <ActivityIndicator color="#fff" size="large" />
-                  <Text style={styles.overlayText}>Mohon tunggu...</Text>
-                </View>
-              ) : null}
             </View>
             <Text style={styles.instruction}>
               Arahkan kamera ke QR yang sedang ditampilkan asisten. Presensi tetap memerlukan
@@ -335,7 +229,7 @@ export default function PractikanQrScanScreen() {
                 style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
               >
                 <Text style={styles.primaryButtonText}>
-                  {retryMode === 'location' ? 'Coba Ambil Lokasi Lagi' : 'Pindai QR Lagi'}
+                  Pindai QR Lagi
                 </Text>
               </Pressable>
             ) : null}
