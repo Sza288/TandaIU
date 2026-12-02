@@ -59,7 +59,18 @@ export function getAuthNavigationTarget(
 }
 
 function normalizeDeepLinkPath(path: string | undefined): string | null {
-  return normalizeScheduleDetailPath(path) ?? normalizeAttendancePath(path);
+  return normalizeScheduleDetailPath(path) ?? normalizeAttendancePath(path) ?? normalizeQrCheckinPath(path);
+}
+
+function normalizeQrCheckinPath(path: string | undefined): string | null {
+  if (!path) return null;
+  const match = /^\/praktikan\/qr-checkin\?sessionId=([^&]+)&token=([A-Za-z0-9_-]{43})$/.exec(path);
+  if (!match) return null;
+  try {
+    const sessionId = decodeURIComponent(match[1]);
+    if (!sessionId || sessionId.includes('/')) return null;
+    return `/praktikan/qr-checkin?sessionId=${encodeURIComponent(sessionId)}&token=${match[2]}`;
+  } catch { return null; }
 }
 
 function normalizeScheduleDetailPath(path: string | undefined): string | null {

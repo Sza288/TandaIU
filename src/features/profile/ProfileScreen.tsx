@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack } from 'expo-router';
+import { router, Stack, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import AssistantIllustration from '../role/illustrations/AssistantIllustration';
 import PraktikanIllustration from '../role/illustrations/PraktikanIllustration';
+import { PAYMENT_ROUTES } from '../payment/paymentRoutes';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { getAuthErrorMessage, signOut } from '../../services/authService';
 import { useAuthSession } from '../auth/AuthSessionContext';
@@ -152,6 +153,32 @@ export default function ProfileScreen() {
             ))}
           </View>
         </View>
+
+        {authProfile?.role === 'praktikan' ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>Pembayaran</Text>
+            <View style={styles.capsuleGroup}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Buka Riwayat Pembayaran"
+                onPress={() => router.push(PAYMENT_ROUTES.paymentHistory as Href)}
+                style={({ pressed }) => [
+                  styles.capsuleRow,
+                  pressed && styles.capsuleRowPressed,
+                ]}
+              >
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name="card-outline" size={16} color={colors.primaryDark} />
+                </View>
+                <View style={styles.rowCopy}>
+                  <Text style={styles.rowValue}>Riwayat Pembayaran</Text>
+                  <Text style={styles.rowLabel}>Pantau status transaksi dan bukti lunas</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
+              </Pressable>
+            </View>
+          </View>
+        ) : null}
 
         <Pressable
           style={({ pressed }) => [
@@ -314,6 +341,9 @@ const styles = StyleSheet.create({
   capsuleRowBorder: {
     borderTopWidth: 1,
     borderTopColor: 'rgba(43, 18, 32, 0.06)',
+  },
+  capsuleRowPressed: {
+    backgroundColor: colors.primarySofter,
   },
   rowIconWrap: {
     width: 34,

@@ -22,13 +22,13 @@ import {
   todayDateValue,
 } from './crud.utils';
 import { TimeField } from './DateTimeField';
-import FormScaffold, { FormLoadingScreen } from './FormScaffold';
 import {
   FormNote,
   FormPickerField,
   FormReadOnlyField,
   FormTextField,
 } from './FormField';
+import FormScaffold, { FormLoadingScreen } from './FormScaffold';
 import OptionPicker from './OptionPicker';
 
 type ScheduleField =
@@ -77,9 +77,11 @@ export default function ScheduleFormScreen() {
     if (!id) return;
 
     let cancelled = false;
+
     getScheduleById(id)
       .then((schedule) => {
         if (cancelled) return;
+
         if (!schedule) {
           setFormError('Jadwal tidak ditemukan.');
         } else {
@@ -89,12 +91,18 @@ export default function ScheduleFormScreen() {
           setStartTime(schedule.startTime);
           setEndTime(schedule.endTime);
           setLaboratoryId(schedule.laboratoryId ?? '');
-          setJumlahPertemuan(schedule.jumlahPertemuan ? String(schedule.jumlahPertemuan) : '14');
+          setJumlahPertemuan(
+            schedule.jumlahPertemuan
+              ? String(schedule.jumlahPertemuan)
+              : '14',
+          );
         }
+
         setReady(true);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
+
         setFormError(getErrorMessage(error));
         setReady(true);
       });
@@ -111,12 +119,32 @@ export default function ScheduleFormScreen() {
   }));
 
   const selectedClass = classes.data.find((item) => item.id === classId);
+
   const laboratoryOptions = laboratories.data
-    .filter((item) => item.id === laboratoryId
-      || (item.isActive !== false && Boolean(selectedClass?.courseId)
-        && item.courseIds.includes(selectedClass?.courseId ?? '')))
-    .map((item) => ({ value: item.id, label: item.name }));
-  const selectedLaboratory = laboratories.data.find((item) => item.id === laboratoryId);
+    .filter((item) => {
+      const selectedCourseId = selectedClass?.courseId;
+      const courseIds = Array.isArray(item.courseIds)
+        ? item.courseIds
+        : [];
+
+      return (
+        item.id === laboratoryId ||
+        (
+          item.isActive !== false &&
+          Boolean(selectedCourseId) &&
+          courseIds.includes(selectedCourseId!)
+        )
+      );
+    })
+    .map((item) => ({
+      value: item.id,
+      label: item.name,
+    }));
+
+  const selectedLaboratory = laboratories.data.find(
+    (item) => item.id === laboratoryId,
+  );
+
   const laboratoryHint = laboratories.loading
     ? 'Memuat daftar laboratorium...'
     : laboratories.error
@@ -124,12 +152,6 @@ export default function ScheduleFormScreen() {
       : laboratoryOptions.length === 0
         ? 'Belum ada laboratorium aktif yang terhubung ke mata kuliah kelas.'
         : 'Pilih laboratorium aktif yang terhubung ke mata kuliah kelas.';
-
-  const courseName = selectedClass
-    ? getCourseName(selectedClass.courseId)
-    : courseId
-      ? getCourseName(courseId)
-      : 'Pilih kelas terlebih dahulu';
 
   const classHint = classes.loading
     ? 'Memuat daftar kelas...'
@@ -139,13 +161,32 @@ export default function ScheduleFormScreen() {
         ? 'Belum ada kelas. Tambahkan kelas terlebih dahulu.'
         : 'Mata kuliah mengikuti kelas yang dipilih.';
 
+  const courseName = selectedClass
+    ? getCourseName(selectedClass.courseId)
+    : courseId
+      ? getCourseName(courseId)
+      : 'Pilih kelas terlebih dahulu';
+
   const handleSelectClass = (value: string) => {
     setClassId(value);
+
     const selected = classes.data.find((item) => item.id === value);
+
     if (selected) {
       setCourseId(selected.courseId);
-      const currentLaboratory = laboratories.data.find((item) => item.id === laboratoryId);
-      if (currentLaboratory && !currentLaboratory.courseIds.includes(selected.courseId)) {
+
+      const currentLaboratory = laboratories.data.find(
+        (item) => item.id === laboratoryId,
+      );
+
+      const courseIds = Array.isArray(currentLaboratory?.courseIds)
+        ? currentLaboratory.courseIds
+        : [];
+
+      if (
+        currentLaboratory &&
+        !courseIds.includes(selected.courseId)
+      ) {
         setLaboratoryId('');
       }
     }
@@ -174,22 +215,29 @@ export default function ScheduleFormScreen() {
       validateScheduleInput(input);
     } catch (error) {
       const message = getErrorMessage(error);
-      const field = fieldForMessage<ScheduleField>(message, SCHEDULE_FIELDS);
+      const field = fieldForMessage<ScheduleField>(
+        message,
+        SCHEDULE_FIELDS,
+      );
+
       if (field) {
         setErrors({ [field]: message });
       } else {
         setFormError(message);
       }
+
       return;
     }
 
     setSubmitting(true);
+
     try {
       if (id) {
         await updateSchedule(id, input);
       } else {
         await createSchedule(input);
       }
+
       returnToManage();
     } catch (error) {
       setFormError(getErrorMessage(error));
@@ -199,7 +247,11 @@ export default function ScheduleFormScreen() {
   };
 
   if (!ready) {
-    return <FormLoadingScreen title={isEdit ? 'Edit Jadwal' : 'Tambah Jadwal'} />;
+    return (
+      <FormLoadingScreen
+        title={isEdit ? 'Edit Jadwal' : 'Tambah Jadwal'}
+      />
+    );
   }
 
   return (
@@ -230,7 +282,9 @@ export default function ScheduleFormScreen() {
 
       <FormPickerField
         label="Hari"
-        value={DAY_OPTIONS.find((option) => option.value === dayOfWeek)?.label ?? ''}
+        value={
+          DAY_OPTIONS.find((option) => option.value === dayOfWeek)?.label ?? ''
+        }
         placeholder="Pilih hari"
         error={errors.dayOfWeek}
         onPress={() => setDayPickerVisible(true)}
@@ -272,7 +326,9 @@ export default function ScheduleFormScreen() {
         hint="Dipakai sebagai acuan saat membuat sesi dari jadwal ini."
       />
 
-      <FormNote>Jadwal akan muncul untuk seluruh pengguna yang sudah login.</FormNote>
+      <FormNote>
+        Jadwal akan muncul untuk seluruh pengguna yang sudah login.
+      </FormNote>
 
       <OptionPicker
         visible={classPickerVisible}
@@ -292,7 +348,10 @@ export default function ScheduleFormScreen() {
         emptyMessage="Belum ada laboratorium aktif."
         onSelect={(value) => {
           setLaboratoryId(value);
-          setErrors((current) => ({ ...current, laboratoryId: undefined }));
+          setErrors((current) => ({
+            ...current,
+            laboratoryId: undefined,
+          }));
         }}
         onClose={() => setLaboratoryPickerVisible(false)}
       />

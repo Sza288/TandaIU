@@ -473,8 +473,8 @@ export const issueAttendanceQr = onCall(async (request) => {
   await db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
     if (!profileSnapshot.exists
-      || !['asisten', 'assistant'].includes(profileSnapshot.data()?.role)) {
-      reject('permission-denied', 'Hanya asisten yang dapat menerbitkan QR presensi.');
+      || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang dapat menerbitkan QR presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
     if (!sessionSnapshot.exists) {
@@ -525,8 +525,8 @@ export const revokeAttendanceQr = onCall(async (request) => {
   return db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
     if (!profileSnapshot.exists
-      || !['asisten', 'assistant'].includes(profileSnapshot.data()?.role)) {
-      reject('permission-denied', 'Hanya asisten yang dapat mencabut QR presensi.');
+      || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang dapat mencabut QR presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
     if (!sessionSnapshot.exists) {
@@ -579,8 +579,8 @@ export const cancelAttendance = onCall(async (request) => {
   const attendanceRef = db.doc(`attendances/${attendanceId}`);
   await db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists || !['asisten', 'assistant'].includes(profileSnapshot.data()?.role)) {
-      reject('permission-denied', 'Hanya asisten yang berwenang dapat membatalkan presensi.');
+    if (!profileSnapshot.exists || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang berwenang dapat membatalkan presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
     if (!sessionSnapshot.exists) {

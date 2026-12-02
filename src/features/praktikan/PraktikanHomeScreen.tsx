@@ -142,12 +142,11 @@ export default function PraktikanHomeScreen() {
   const handleOpenReview = () => router.push('/praktikan/review');
   const handleOpenMaps = () => router.push('/maps');
   const handleOpenFines = () => router.push(PAYMENT_ROUTES.fineList as Href);
-  const handleOpenPaymentHistory = () => router.push(PAYMENT_ROUTES.paymentHistory as Href);
-  const handleOpenPresensi = (sessionId: string) => {
-    router.replace({ pathname: '/praktikan/attendance', params: { sessionId } });
-  };
   const handleOpenSession = (sessionId: string) => {
     router.push({ pathname: '/schedule/[id]', params: { id: sessionId } });
+  };
+  const handleOpenPresensi = (sessionId: string) => {
+    handleOpenSession(sessionId);
   };
 
   return (
@@ -231,11 +230,6 @@ export default function PraktikanHomeScreen() {
                 label="Tagihan"
                 badgeCount={activeFinesCount}
                 onPress={handleOpenFines}
-              />
-              <QuickIcon
-                icon="card-outline"
-                label="Pembayaran"
-                onPress={handleOpenPaymentHistory}
               />
             </View>
 
@@ -803,13 +797,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     justifyContent: 'space-between',
-    gap: 2,
+    gap: spacing.xs,
     paddingVertical: 2,
   },
-  iconAction: { alignItems: 'center', gap: spacing.xs, minWidth: 48 },
+  iconAction: { flex: 1, alignItems: 'center', gap: spacing.xs, minWidth: 0 },
   iconCircle: {
-    width: 48,
-    height: 48,
+    width: 52,
+    height: 52,
     borderRadius: radius.pill,
     backgroundColor: '#FAF6F8',
     borderWidth: 1,

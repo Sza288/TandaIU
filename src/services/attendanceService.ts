@@ -152,7 +152,7 @@ const FIREBASE_NOT_CONFIGURED_MESSAGE =
 export const ATTENDANCE_IDENTITY_INVALID_REASON =
   'Identitas tidak valid. Masuk kembali dengan akun praktikan yang terdaftar.';
 export const ATTENDANCE_SESSION_NOT_OPEN_REASON =
-  'Presensi hanya tersedia saat sesi dibuka.';
+  'Presensi sedang tidak tersedia.';
 export const ATTENDANCE_ALREADY_CHECKED_IN_REASON =
   'Kamu sudah melakukan presensi pada sesi ini.';
 export const ATTENDANCE_ENROLLMENT_UNVERIFIED_REASON =
@@ -402,6 +402,8 @@ function mapSession(id: string, data: DocumentData): PracticumSession {
     status,
     laboratoryId: typeof data.laboratoryId === 'string' ? data.laboratoryId : undefined,
     assistantUid: typeof data.assistantUid === 'string' ? data.assistantUid : undefined,
+    classId: typeof data.classId === 'string' ? data.classId : undefined,
+    scheduleId: typeof data.scheduleId === 'string' ? data.scheduleId : undefined,
   };
 }
 
@@ -566,8 +568,8 @@ function createMockBackend(options: Required<Pick<AttendanceServiceOptions, 'get
       return { ok: false, reason: 'Hanya presensi berhasil yang dapat dibatalkan.' };
     }
     const currentUser = options.getCurrentUser();
-    if (!currentUser || currentUser.role !== 'asisten') {
-      return { ok: false, reason: 'Hanya asisten yang dapat membatalkan presensi.' };
+    if (!currentUser || !['asisten', 'asprak'].includes(currentUser.role)) {
+      return { ok: false, reason: 'Hanya asisten atau asprak yang dapat membatalkan presensi.' };
     }
     if (reason.trim().length > 300) {
       return { ok: false, reason: 'Alasan pembatalan maksimal 300 karakter.' };
@@ -945,8 +947,8 @@ function createFirestoreBackend(
     try {
       await runTransaction(database, async (transaction) => {
         const profile = await getProfile(transaction, user.uid);
-        if (!profile.exists() || !['asisten', 'assistant'].includes(profile.data().role)) {
-          throw new AttendanceServiceError('Hanya asisten yang dapat membatalkan presensi.');
+        if (!profile.exists() || !['asisten', 'assistant', 'asprak'].includes(profile.data().role)) {
+          throw new AttendanceServiceError('Hanya asisten atau asprak yang dapat membatalkan presensi.');
         }
         const session = await transaction.get(doc(database, 'sessions', sessionId));
         if (!session.exists()) throw new AttendanceServiceError('Sesi tidak ditemukan.');
@@ -982,8 +984,8 @@ function createFirestoreBackend(
     try {
       await runTransaction(database, async (transaction) => {
         const profile = await getProfile(transaction, user.uid);
-        if (!profile.exists() || !['asisten', 'assistant'].includes(profile.data().role)) {
-          throw new AttendanceServiceError('Hanya asisten yang dapat menerbitkan QR.');
+        if (!profile.exists() || !['asisten', 'assistant', 'asprak'].includes(profile.data().role)) {
+          throw new AttendanceServiceError('Hanya asisten atau asprak yang dapat menerbitkan QR.');
         }
         const session = await transaction.get(doc(database, 'sessions', sessionId));
         if (!session.exists()) throw new AttendanceServiceError('Sesi tidak ditemukan.');
@@ -1019,8 +1021,8 @@ function createFirestoreBackend(
     try {
       await runTransaction(database, async (transaction) => {
         const profile = await getProfile(transaction, user.uid);
-        if (!profile.exists() || !['asisten', 'assistant'].includes(profile.data().role)) {
-          throw new AttendanceServiceError('Hanya asisten yang dapat mencabut QR.');
+        if (!profile.exists() || !['asisten', 'assistant', 'asprak'].includes(profile.data().role)) {
+          throw new AttendanceServiceError('Hanya asisten atau asprak yang dapat mencabut QR.');
         }
         const session = await transaction.get(doc(database, 'sessions', sessionId));
         if (!session.exists()) throw new AttendanceServiceError('Sesi tidak ditemukan.');

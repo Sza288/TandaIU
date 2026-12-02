@@ -54,3 +54,75 @@ export function buildPermitResultMessage(input: {
     body: `Pengajuan izinmu ${statusLabel} untuk ${subject}.`,
   };
 }
+
+function formatRupiah(amount: unknown): string | null {
+  if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount <= 0) {
+    return null;
+  }
+  const formatted = String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `Rp${formatted}`;
+}
+
+export function buildFineCreatedMessage(input: {
+  amount?: unknown;
+  practicumName?: unknown;
+  courseId?: unknown;
+  className?: unknown;
+}): NotificationMessage {
+  const subject = withClassName(resolvePracticumName(input), input.className);
+  const formattedAmount = formatRupiah(input.amount);
+  const amountPart = formattedAmount ? ` sebesar ${formattedAmount}` : '';
+  return {
+    title: 'Tagihan denda baru',
+    body: `Tagihan denda${amountPart} dibuat untuk ${subject}.`,
+  };
+}
+
+export function buildPaymentSuccessMessage(input: {
+  amount?: unknown;
+  practicumName?: unknown;
+  courseId?: unknown;
+  className?: unknown;
+}): NotificationMessage {
+  const subject = withClassName(resolvePracticumName(input), input.className);
+  const formattedAmount = formatRupiah(input.amount);
+  const amountPart = formattedAmount ? ` ${formattedAmount}` : '';
+  return {
+    title: 'Pembayaran berhasil',
+    body: `Pembayaran denda${amountPart} untuk ${subject} berhasil diverifikasi.`,
+  };
+}
+
+export function buildPaymentFailedMessage(input: {
+  status?: unknown;
+  amount?: unknown;
+  practicumName?: unknown;
+  courseId?: unknown;
+  className?: unknown;
+}): NotificationMessage {
+  const subject = withClassName(resolvePracticumName(input), input.className);
+  const formattedAmount = formatRupiah(input.amount);
+  const amountPart = formattedAmount ? ` ${formattedAmount}` : '';
+  const isExpired = input.status === 'expired';
+  return {
+    title: isExpired ? 'Pembayaran kedaluwarsa' : 'Pembayaran gagal',
+    body: isExpired
+      ? `Pembayaran denda${amountPart} untuk ${subject} telah kedaluwarsa. Silakan buat transaksi ulang.`
+      : `Pembayaran denda${amountPart} untuk ${subject} gagal. Silakan coba lagi.`,
+  };
+}
+
+export function buildPaymentActionRequiredMessage(input: {
+  amount?: unknown;
+  practicumName?: unknown;
+  courseId?: unknown;
+  className?: unknown;
+}): NotificationMessage {
+  const subject = withClassName(resolvePracticumName(input), input.className);
+  const formattedAmount = formatRupiah(input.amount);
+  const amountPart = formattedAmount ? ` ${formattedAmount}` : '';
+  return {
+    title: 'Selesaikan pembayaran',
+    body: `Pembayaran denda${amountPart} untuk ${subject} menunggu tindakanmu.`,
+  };
+}

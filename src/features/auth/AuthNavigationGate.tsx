@@ -42,6 +42,7 @@ export default function AuthNavigationGate({ children }: AuthNavigationGateProps
   const params = useGlobalSearchParams<{
     returnTo?: string | string[];
     sessionId?: string | string[];
+    token?: string | string[];
   }>();
   const session = useAuthSession();
   const previousSessionStatus = useRef(session?.status);
@@ -49,9 +50,12 @@ export default function AuthNavigationGate({ children }: AuthNavigationGateProps
   const linkedSessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
     : params.sessionId;
+  const qrToken = Array.isArray(params.token) ? params.token[0] : params.token;
   const requestedReturnTo = returnTo ?? (
     pathname === '/praktikan/attendance' && linkedSessionId
       ? `/praktikan/attendance?sessionId=${encodeURIComponent(linkedSessionId)}`
+      : pathname === '/praktikan/qr-checkin' && linkedSessionId && qrToken
+        ? `/praktikan/qr-checkin?sessionId=${encodeURIComponent(linkedSessionId)}&token=${encodeURIComponent(qrToken)}`
       : undefined
   );
   const navigationTarget = session

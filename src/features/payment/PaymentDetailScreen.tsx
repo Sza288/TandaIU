@@ -214,7 +214,7 @@ export default function PaymentDetailScreen() {
         title="Rincian Pembayaran"
         eyebrow="Peran Praktikan"
         onBack={handleBack}
-        fallbackHref="/praktikan/payments"
+        fallbackHref={'/praktikan/payments' as Href}
       />
 
       {loading ? (

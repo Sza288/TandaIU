@@ -21,6 +21,8 @@ export type PracticumSession = {
   status: SessionStatus;
   laboratoryId?: string;
   assistantUid?: string;
+  classId?: string;
+  scheduleId?: string;
 };
 
 export type Praktikan = {

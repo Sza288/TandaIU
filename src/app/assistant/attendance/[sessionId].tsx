@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -11,22 +11,38 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAuthSession } from '../../../features/auth/AuthSessionContext';
+import {
+  createMockScheduleRosterSubscription,
+  isAsprakAuthorizedForSession,
+  resolveAttendanceRosterSubscription,
+} from '../../../features/assistant/attendanceMonitoring';
+import { selectSessionFineSummary } from '../../../features/assistant/fineDetail';
+import FineDetailPanel from '../../../features/assistant/FineDetailPanel';
+import SessionAttendanceMonitor from '../../../features/assistant/SessionAttendanceMonitor';
 import AttendanceSummary from '../../../components/AttendanceSummary';
 import ConfirmationModal from '../../../components/ConfirmationModal';
 import ScreenHeader from '../../../components/ScreenHeader';
 import StatusBadge from '../../../components/StatusBadge';
+import { useAttendanceMonitoring } from '../../../hooks/useAttendanceMonitoring';
 import {
   attendanceServiceMode,
   cancelAttendance,
   subscribeToSession,
   type AttendanceRecord,
 } from '../../../services/attendanceService';
+import { subscribeToScheduleRoster } from '../../../services/enrollmentService';
 import { closeSession, openSession } from '../../../services/sessionControlService';
 import { colors, fonts, radius, shadows, spacing } from '../../../theme';
+import type { Fine } from '../../../features/payment/payment.types';
 import type { PracticumSession } from '../../../types';
 import { formatDateLong, formatTimeRange } from '../../../utils/format';
 
 type PendingAction = 'open' | 'close';
+
+const rosterSubscription = resolveAttendanceRosterSubscription(attendanceServiceMode, {
+  firestoreSubscription: subscribeToScheduleRoster,
+  mockSubscription: createMockScheduleRosterSubscription(),
+});
 
 type Feedback = {
   tone: 'success' | 'error';
@@ -48,9 +64,25 @@ export default function AssistantAttendanceDetailScreen() {
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [cancelRecord, setCancelRecord] = useState<AttendanceRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
-  const canManageAttendance = Boolean(
-    profile?.role === 'asisten' && profile.uid && session?.assistantUid === profile.uid,
+  const [cancellingAttendanceId, setCancellingAttendanceId] = useState<string | null>(null);
+  const [sessionFines, setSessionFines] = useState<Fine[]>([]);
+  const [finesLoading, setFinesLoading] = useState(false);
+  const [finesError, setFinesError] = useState<string | null>(null);
+  const canManageAttendance = isAsprakAuthorizedForSession(profile, session);
+  const monitoring = useAttendanceMonitoring({
+    sessionId: session?.id ?? sessionId ?? null,
+    classId: session?.classId ?? '',
+    scheduleId: session?.scheduleId ?? null,
+    subscribeToRoster: rosterSubscription,
+  });
+
+  const finePreview = useMemo(
+    () => selectSessionFineSummary(sessionFines),
+    [sessionFines],
   );
+  const fineParticipant = finePreview
+    ? monitoring.items.find((item) => item.praktikanId === finePreview.uid)
+    : undefined;
 
   useEffect(() => {
     if (!sessionId) return;
@@ -74,6 +106,52 @@ export default function AssistantAttendanceDetailScreen() {
     return () => {
       active = false;
       unsubscribe();
+    };
+  }, [sessionId, reloadKey]);
+
+  // S4-UI-18: baca dokumen `fines` sesi ini secara read-only (tanpa koleksi `payments`).
+  useEffect(() => {
+    if (attendanceServiceMode !== 'firestore' || !sessionId) return undefined;
+
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void import('../../../services/paymentService')
+      .then(({ subscribeToSessionFines }) => {
+        if (!active) return;
+        setSessionFines([]);
+        setFinesLoading(true);
+        setFinesError(null);
+        unsub = subscribeToSessionFines(
+          sessionId,
+          (fines) => {
+            if (!active) return;
+            setSessionFines(fines);
+            setFinesLoading(false);
+            setFinesError(null);
+          },
+          (message) => {
+            if (!active) return;
+            setSessionFines([]);
+            setFinesLoading(false);
+            setFinesError(message);
+          },
+        );
+      })
+      .catch((importError: unknown) => {
+        if (!active) return;
+        setSessionFines([]);
+        setFinesLoading(false);
+        setFinesError(
+          importError instanceof Error
+            ? importError.message
+            : 'Detail tagihan tidak dapat dimuat.',
+        );
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
     };
   }, [sessionId, reloadKey]);
 
@@ -107,19 +185,26 @@ export default function AssistantAttendanceDetailScreen() {
   };
 
   const handleConfirmCancel = async () => {
-    if (!session || !cancelRecord || submitting) return;
-    setSubmitting(true);
+    if (!session || !cancelRecord || submitting || cancellingAttendanceId || !canManageAttendance) {
+      return;
+    }
     const record = cancelRecord;
     setCancelRecord(null);
-    const result = await cancelAttendance(session.id, record.id, cancelReason);
-    setSubmitting(false);
-    setCancelReason('');
-    setFeedback({
-      tone: result.ok ? 'success' : 'error',
-      message: result.ok
-        ? `Presensi ${record.praktikanName} dibatalkan.`
-        : result.reason ?? 'Pembatalan presensi tidak berhasil.',
-    });
+    setSubmitting(true);
+    setCancellingAttendanceId(record.id);
+    try {
+      const result = await cancelAttendance(session.id, record.id, cancelReason);
+      setCancelReason('');
+      setFeedback({
+        tone: result.ok ? 'success' : 'error',
+        message: result.ok
+          ? `Presensi ${record.praktikanName} dibatalkan.`
+          : result.reason ?? 'Pembatalan presensi tidak berhasil.',
+      });
+    } finally {
+      setCancellingAttendanceId(null);
+      setSubmitting(false);
+    }
   };
 
   const actionLabel = session?.status === 'terjadwal'
@@ -268,6 +353,34 @@ export default function AssistantAttendanceDetailScreen() {
               </Pressable>
             </View>
 
+            <SessionAttendanceMonitor
+              items={monitoring.items}
+              stats={monitoring.stats}
+              roster={monitoring.roster}
+              loading={monitoring.loading}
+              error={monitoring.error}
+              canManageAttendance={canManageAttendance}
+              cancellingAttendanceId={cancellingAttendanceId}
+              onRetry={monitoring.retry}
+              onRequestCancel={canManageAttendance
+                ? (record) => {
+                  setCancelRecord(record);
+                  setCancelReason('');
+                }
+                : undefined}
+            />
+
+            <FineDetailPanel
+              sessionId={session.id}
+              sessionLabel={`Kelas ${session.className} · ${session.practicumName}`}
+              participantName={fineParticipant?.praktikanName ?? finePreview?.uid ?? ''}
+              fine={finePreview}
+              lateStatus={fineParticipant?.attendance?.lateStatus}
+              graceDeadlineAt={fineParticipant?.attendance?.graceDeadlineAt}
+              loading={finesLoading}
+              error={finesError}
+            />
+
             <AttendanceSummary
               sessionId={session.id}
               sessionStartsAt={session.startsAt}
@@ -302,7 +415,7 @@ export default function AssistantAttendanceDetailScreen() {
         title="Batalkan presensi praktikan?"
         message={
           cancelRecord
-            ? `Presensi ${cancelRecord.praktikanName} akan diubah menjadi dibatalkan dan tidak dihitung hadir.`
+            ? `Presensi ${cancelRecord.praktikanName} akan diubah menjadi dibatalkan dan tidak dihitung hadir (dampak pada tagihan denda menunggu keputusan K-01).`
             : 'Presensi akan dibatalkan.'
         }
         confirmLabel="Batalkan Presensi"
