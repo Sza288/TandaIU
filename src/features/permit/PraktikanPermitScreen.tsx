@@ -50,7 +50,7 @@ const FEEDBACK_COLORS = {
 };
 
 export default function PraktikanPermitScreen() {
-  const permits = usePermits();
+  const { data: permits, error: permitsError } = usePermits();
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
@@ -379,7 +379,12 @@ export default function PraktikanPermitScreen() {
                   </View>
                 </View>
 
-                {myPermits.length === 0 ? (
+                {permitsError ? (
+                  <View style={styles.emptyListCard}>
+                    <Ionicons name="alert-circle-outline" size={24} color={colors.danger} />
+                    <Text style={styles.emptyListText}>{permitsError}</Text>
+                  </View>
+                ) : myPermits.length === 0 ? (
                   <View style={styles.emptyListCard}>
                     <Ionicons name="document-text-outline" size={24} color={colors.primary} />
                     <Text style={styles.emptyListText}>

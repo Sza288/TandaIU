@@ -1044,4 +1044,180 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       active: true,
     })).rejects.toMatchObject({ code: 'permission-denied' });
   });
+
+  it('allows enrolled praktikan to create permits and reviews on sessions with lab+schedule+catalog within 10 get/exists budget and enforces negative checks', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, 'sessions/session-ganjil-full-open'), {
+        ...sessionRecord(
+          'class-ganjil',
+          'asprak-odd',
+          1,
+          'dibuka',
+          Timestamp.fromMillis(Date.now() + 10 * 60_000),
+          Timestamp.fromMillis(Date.now() + 70 * 60_000),
+        ),
+        laboratoryId: 'lab-b',
+        scheduleId: 'schedule-ganjil',
+      });
+      await setDoc(doc(adminDb, 'sessions/session-ganjil-full-closed'), {
+        ...sessionRecord(
+          'class-ganjil',
+          'asprak-odd',
+          1,
+          'ditutup',
+          Timestamp.fromMillis(Date.now() - 70 * 60_000),
+          Timestamp.fromMillis(Date.now() - 10 * 60_000),
+        ),
+        laboratoryId: 'lab-b',
+        scheduleId: 'schedule-ganjil',
+      });
+    });
+
+    const enrolled = environment.authenticatedContext('student-enrolled').firestore();
+    const unregistered = environment.authenticatedContext('student-outside').firestore();
+
+    const validPermit = permitRecord(
+      'session-ganjil-full-open',
+      'student-enrolled',
+      'Mahasiswa Terdaftar',
+    );
+    const validReview = reviewRecord(
+      'session-ganjil-full-closed',
+      'student-enrolled',
+      'Mahasiswa Terdaftar',
+    );
+
+    // Positif: lulus tanpa melampaui batas 10 get()/exists()
+    await expect(
+      setDoc(doc(enrolled, 'permits/session-ganjil-full-open_student-enrolled'), validPermit),
+    ).resolves.toBeUndefined();
+    await expect(
+      setDoc(doc(enrolled, 'reviews/session-ganjil-full-closed_student-enrolled'), validReview),
+    ).resolves.toBeUndefined();
+
+    // Negatif 1: praktikan tanpa enrollment ditolak
+    await expect(
+      setDoc(doc(unregistered, 'permits/session-ganjil-full-open_student-outside'), {
+        ...validPermit,
+        studentId: 'student-outside',
+        studentName: 'Mahasiswa Luar',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(doc(unregistered, 'reviews/session-ganjil-full-closed_student-outside'), {
+        ...validReview,
+        studentId: 'student-outside',
+        studentName: 'Mahasiswa Luar',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+
+    // Negatif 2: membuat atas nama praktikan lain ditolak
+    await expect(
+      setDoc(doc(enrolled, 'permits/session-ganjil-full-open_student-outside'), {
+        ...validPermit,
+        studentId: 'student-outside',
+        studentName: 'Mahasiswa Luar',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(doc(enrolled, 'reviews/session-ganjil-full-closed_student-outside'), {
+        ...validReview,
+        studentId: 'student-outside',
+        studentName: 'Mahasiswa Luar',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+
+    // Negatif 3: status sesi tidak sesuai ditolak (permit pada sesi ditutup; review pada sesi dibuka)
+    await expect(
+      setDoc(doc(enrolled, 'permits/session-ganjil-full-closed_student-enrolled'), {
+        ...validPermit,
+        sessionId: 'session-ganjil-full-closed',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(doc(enrolled, 'reviews/session-ganjil-full-open_student-enrolled'), {
+        ...validReview,
+        sessionId: 'session-ganjil-full-open',
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+
+    // Negatif 4: field tambahan di luar hasOnly ditolak
+    await expect(
+      setDoc(doc(enrolled, 'permits/session-ganjil-full-open_student-enrolled-extra'), {
+        ...validPermit,
+        extraField: true,
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(doc(enrolled, 'reviews/session-ganjil-full-closed_student-enrolled-extra'), {
+        ...validReview,
+        extraField: true,
+      }),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('allows QR attendance before startsAt on opened session while keeping location attendance restricted to startsAt <= now', async () => {
+    const token = 'B'.repeat(43);
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, 'sessions/session-early-qr'), {
+        ...sessionRecord(
+          'class-ganjil',
+          'asprak-odd',
+          1,
+          'dibuka',
+          Timestamp.fromMillis(Date.now() + 15 * 60_000),
+          Timestamp.fromMillis(Date.now() + 75 * 60_000),
+        ),
+        laboratoryId: 'lab-b',
+        scheduleId: 'schedule-ganjil',
+      });
+      await setDoc(doc(adminDb, 'attendanceQrTokens/session-early-qr'), {
+        sessionId: 'session-early-qr',
+        token,
+        issuedBy: 'asprak-odd',
+        issuedAt: Timestamp.fromMillis(Date.now() - 5_000),
+        expiresAt: Timestamp.fromMillis(Date.now() + 120_000),
+        revokedAt: null,
+        revokedBy: null,
+      });
+      await setDoc(doc(adminDb, 'sessions/session-started-loc'), {
+        ...sessionRecord(
+          'class-ganjil',
+          'asprak-odd',
+          1,
+          'dibuka',
+          Timestamp.fromMillis(Date.now() - 5 * 60_000),
+          Timestamp.fromMillis(Date.now() + 55 * 60_000),
+        ),
+        laboratoryId: 'lab-b',
+        scheduleId: 'schedule-ganjil',
+      });
+    });
+
+    const enrolled = environment.authenticatedContext('student-enrolled').firestore();
+
+    // Sebelum startsAt: location ditolak, QR diterima
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-early-qr_student-enrolled'),
+        attendanceRecord('session-early-qr', 'student-enrolled', 'Mahasiswa Terdaftar', 'location'),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-early-qr_student-enrolled'),
+        attendanceRecord('session-early-qr', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).resolves.toBeUndefined();
+
+    // Setelah startsAt: location diterima (memastikan tidak terkena batas 1000 ekspresi)
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-started-loc_student-enrolled'),
+        attendanceRecord('session-started-loc', 'student-enrolled', 'Mahasiswa Terdaftar', 'location'),
+      ),
+    ).resolves.toBeUndefined();
+  });
 });

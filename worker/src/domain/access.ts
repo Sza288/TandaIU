@@ -60,17 +60,13 @@ function includesString(value: unknown, expected: string): boolean {
   return Array.isArray(value) && value.some((item) => item === expected);
 }
 
-function assignmentAllowsSession(assignment: FirestoreData, session: SessionLike): boolean {
+export function assignmentAllowsSession(assignment: FirestoreData, session: SessionLike): boolean {
   if (assignment.active === false) return false;
   const classId = hasString(session.classId) ? session.classId : '';
-  if (!classId || !includesString(assignment.classIds, classId)) return false;
-
   const scheduleId = hasString(session.scheduleId) ? session.scheduleId : '';
-  const assignedSchedules = assignment.scheduleIds;
-  if (scheduleId && Array.isArray(assignedSchedules) && assignedSchedules.length > 0) {
-    return includesString(assignedSchedules, scheduleId);
-  }
-  return true;
+  const matchesClass = Boolean(classId) && includesString(assignment.classIds, classId);
+  const matchesSchedule = Boolean(scheduleId) && includesString(assignment.scheduleIds, scheduleId);
+  return matchesClass || matchesSchedule;
 }
 
 function legacyAssistantAllowsSession(actor: Actor, session: SessionLike): boolean {

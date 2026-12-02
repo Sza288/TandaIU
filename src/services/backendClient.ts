@@ -143,6 +143,13 @@ async function postWorkerEndpoint<TRequest>(
     }
     return { status: response.status, ok: response.ok, body: parsed };
   } catch (error) {
+    if (typeof __DEV__ === 'boolean' && __DEV__) {
+      console.warn('[backendClient] Worker request error', {
+        path,
+        status: null,
+        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
+      });
+    }
     if (error instanceof Error && error.name === 'AbortError') {
       throw new BackendClientError(
         'functions/deadline-exceeded',
@@ -244,6 +251,14 @@ export async function invokeBackend<TRequest, TResponse>(
       typeof errPayload.error?.message === 'string' && errPayload.error.message.trim()
         ? errPayload.error.message.trim()
         : 'Permintaan ke server gagal diproses. Silakan coba lagi.';
+    if (typeof __DEV__ === 'boolean' && __DEV__) {
+      console.warn('[backendClient] Worker response error', {
+        path,
+        status: result.status,
+        code,
+        message,
+      });
+    }
     throw new BackendClientError(code, message, errPayload.error?.details);
   }
 

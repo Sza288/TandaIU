@@ -693,7 +693,6 @@ service cloud.firestore {
         && session.status == 'dibuka'
         && session.startsAt is timestamp
         && session.endsAt is timestamp
-        && session.startsAt <= request.time
         && session.endsAt > request.time
         && attendanceEnrollmentExists(
           session.classId,
@@ -704,6 +703,7 @@ service cloud.firestore {
         && (
           (
             data.attendanceMethod == 'location'
+            && session.startsAt <= request.time
             && !data.keys().hasAny(['qrToken'])
           )
           ||
@@ -1209,6 +1209,77 @@ service cloud.firestore {
       allow delete: if assistantOwnsSession(resource.data.sessionId);
     }
 
+    function canCreatePermit(data, permitId) {
+      let userDoc = get(userPath(request.auth.uid));
+      let sessionDoc = get(/databases/$(database)/documents/sessions/$(data.sessionId));
+      let enrollmentDoc = get(
+        /databases/$(database)/documents/enrollments/$(sessionDoc.data.classId + '_' + request.auth.uid)
+      );
+
+      return isSignedIn()
+        && data.keys().hasAll([
+          'sessionId', 'studentId', 'studentName', 'reason',
+          'sentiment', 'sentimentSource', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'studentId', 'studentName', 'reason',
+          'sentiment', 'sentimentSource', 'status', 'createdAt'
+        ])
+        && data.sessionId is string
+        && data.studentId == request.auth.uid
+        && data.reason is string
+        && data.sentiment in ['positif', 'netral', 'negatif']
+        && data.sentimentSource in ['model', 'fallback']
+        && permitId == data.sessionId + '_' + request.auth.uid
+        && data.status == 'pending'
+        && data.createdAt is string
+        && userDoc != null
+        && validPraktikanProfile(userDoc.data)
+        && data.studentName == userDoc.data.name
+        && sessionDoc != null
+        && validSessionForReference(sessionDoc.data)
+        && sessionDoc.data.status in ['terjadwal', 'dibuka']
+        && sessionDoc.data.endsAt is timestamp
+        && sessionDoc.data.endsAt > request.time
+        && enrollmentDoc != null
+        && enrollmentDoc.data.praktikanId == request.auth.uid
+        && enrollmentDoc.data.classId == sessionDoc.data.classId;
+    }
+
+    function canCreateReview(data, reviewId) {
+      let userDoc = get(userPath(request.auth.uid));
+      let sessionDoc = get(/databases/$(database)/documents/sessions/$(data.sessionId));
+      let enrollmentDoc = get(
+        /databases/$(database)/documents/enrollments/$(sessionDoc.data.classId + '_' + request.auth.uid)
+      );
+
+      return isSignedIn()
+        && data.keys().hasAll([
+          'sessionId', 'studentId', 'studentName', 'comment',
+          'sentiment', 'sentimentSource', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'studentId', 'studentName', 'comment',
+          'sentiment', 'sentimentSource', 'createdAt'
+        ])
+        && data.sessionId is string
+        && data.studentId == request.auth.uid
+        && data.comment is string
+        && data.sentiment in ['positif', 'netral', 'negatif']
+        && data.sentimentSource in ['model', 'fallback']
+        && data.createdAt is string
+        && reviewId == data.sessionId + '_' + request.auth.uid
+        && userDoc != null
+        && validPraktikanProfile(userDoc.data)
+        && data.studentName == userDoc.data.name
+        && sessionDoc != null
+        && validSessionForReference(sessionDoc.data)
+        && sessionDoc.data.status == 'ditutup'
+        && enrollmentDoc != null
+        && enrollmentDoc.data.praktikanId == request.auth.uid
+        && enrollmentDoc.data.classId == sessionDoc.data.classId;
+    }
+
     match /permits/{permitId} {
       allow get: if (
           isPraktikan()
@@ -1226,43 +1297,7 @@ service cloud.firestore {
         )
         || canManageSession(resource.data.sessionId);
 
-      allow create: if isPraktikan()
-        && request.resource.data.keys().hasAll([
-          'sessionId', 'studentId', 'studentName', 'reason',
-          'sentiment', 'sentimentSource', 'status', 'createdAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'sessionId', 'studentId', 'studentName', 'reason',
-          'sentiment', 'sentimentSource', 'status', 'createdAt'
-        ])
-        && request.resource.data.studentId == request.auth.uid
-        && request.resource.data.studentName == get(userPath(request.auth.uid)).data.name
-        && request.resource.data.reason is string
-        && request.resource.data.sentiment in ['positif', 'netral', 'negatif']
-        && request.resource.data.sentimentSource in ['model', 'fallback']
-        && permitId == request.resource.data.sessionId + '_' + request.auth.uid
-        && request.resource.data.status == 'pending'
-        && request.resource.data.createdAt is string
-        && exists(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        )
-        && validSessionForReference(get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data)
-        && get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data.status in ['terjadwal', 'dibuka']
-        && get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data.endsAt is timestamp
-        && get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data.endsAt > request.time
-        && praktikanEnrolledInClass(
-          get(
-            /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-          ).data.classId
-        );
+      allow create: if canCreatePermit(request.resource.data, permitId);
 
       allow update: if assistantOwnsSession(resource.data.sessionId)
         && resource.data.status == 'pending'
@@ -1296,36 +1331,7 @@ service cloud.firestore {
         )
         || canManageSession(resource.data.sessionId);
 
-      allow create: if isPraktikan()
-        && request.resource.data.keys().hasAll([
-          'sessionId', 'studentId', 'studentName', 'comment',
-          'sentiment', 'sentimentSource', 'createdAt'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'sessionId', 'studentId', 'studentName', 'comment',
-          'sentiment', 'sentimentSource', 'createdAt'
-        ])
-        && request.resource.data.studentId == request.auth.uid
-        && request.resource.data.studentName == get(userPath(request.auth.uid)).data.name
-        && request.resource.data.comment is string
-        && request.resource.data.sentiment in ['positif', 'netral', 'negatif']
-        && request.resource.data.sentimentSource in ['model', 'fallback']
-        && request.resource.data.createdAt is string
-        && reviewId == request.resource.data.sessionId + '_' + request.auth.uid
-        && exists(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        )
-        && validSessionForReference(get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data)
-        && get(
-          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-        ).data.status == 'ditutup'
-        && praktikanEnrolledInClass(
-          get(
-            /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
-          ).data.classId
-        );
+      allow create: if canCreateReview(request.resource.data, reviewId);
 
       allow update: if false;
 

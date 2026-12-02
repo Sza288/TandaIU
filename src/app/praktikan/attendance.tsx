@@ -371,7 +371,14 @@ export default function PraktikanAttendanceScreen() {
           break;
         }
         lastValidationReason = validation.reason;
-      } catch {
+      } catch (error) {
+        console.warn('[attendance] Gagal memvalidasi QR presensi', {
+          sessionId: candidate.id,
+          code: typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : null,
+          message: error instanceof Error ? error.message : String(error),
+        });
         setQrBusy(false);
         setQrStatus('Gagal menghubungi server');
         setFeedback({
@@ -427,7 +434,14 @@ export default function PraktikanAttendanceScreen() {
           message: qrResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.',
         });
       }
-    } catch {
+    } catch (error) {
+      console.warn('[attendance] Gagal menyimpan presensi QR', {
+        sessionId: matchedSession.id,
+        code: typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : null,
+        message: error instanceof Error ? error.message : String(error),
+      });
       setQrBusy(false);
       setQrStatus('Gagal menyimpan presensi');
       setFeedback({
