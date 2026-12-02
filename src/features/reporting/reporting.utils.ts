@@ -318,11 +318,24 @@ export function computeFinancialStatistics(
       }
       periodMap.set(period.key, pEntry);
 
-      const classKey = item.classId || item.className || 'tanpa-kelas';
+      const coursePart = item.courseId || item.courseName || 'tanpa-matkul';
+      const hasCourseName = Boolean(item.courseName && item.courseName !== '-');
+      const hasClassName = Boolean(item.className && item.className !== '-');
+      const classNamePart = hasClassName ? item.className : 'tanpa-kelas';
+      const classKey = item.classId
+        ? item.classId
+        : `${coursePart}::${classNamePart}`;
+      const classLabel = hasCourseName && hasClassName
+        ? `${item.courseName} · Kelas ${item.className}`
+        : hasClassName
+          ? `Kelas ${item.className}`
+          : hasCourseName
+            ? `${item.courseName} · Tanpa Kelas`
+            : 'Tanpa Kelas';
       const cEntry = classMap.get(classKey) ?? {
         id: classKey,
-        label: item.className !== '-' ? `Kelas ${item.className}` : 'Tanpa Kelas',
-        subLabel: item.courseName,
+        label: classLabel,
+        subLabel: hasCourseName ? item.courseName : undefined,
         fineCount: 0,
         paidCount: 0,
         unpaidCount: 0,
@@ -344,7 +357,7 @@ export function computeFinancialStatistics(
       const courseKey = item.courseId || item.courseName || 'tanpa-matkul';
       const mEntry = courseMap.get(courseKey) ?? {
         id: courseKey,
-        label: item.courseName,
+        label: hasCourseName ? item.courseName : 'Tanpa Mata Praktikum',
         fineCount: 0,
         paidCount: 0,
         unpaidCount: 0,
@@ -385,8 +398,16 @@ export function computeFinancialStatistics(
   ];
 
   const byPeriod = [...periodMap.values()].sort((a, b) => a.key.localeCompare(b.key));
-  const byClass = [...classMap.values()].sort((a, b) => b.totalAmount - a.totalAmount);
-  const byCourse = [...courseMap.values()].sort((a, b) => b.totalAmount - a.totalAmount);
+  const byClass = [...classMap.values()].sort((a, b) => {
+    if (b.totalAmount !== a.totalAmount) return b.totalAmount - a.totalAmount;
+    const courseCmp = (a.subLabel ?? '').localeCompare(b.subLabel ?? '', 'id');
+    if (courseCmp !== 0) return courseCmp;
+    return a.label.localeCompare(b.label, 'id');
+  });
+  const byCourse = [...courseMap.values()].sort((a, b) => {
+    if (b.totalAmount !== a.totalAmount) return b.totalAmount - a.totalAmount;
+    return a.label.localeCompare(b.label, 'id');
+  });
 
   return {
     totalFineCount,

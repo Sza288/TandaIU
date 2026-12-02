@@ -558,4 +558,124 @@ describe('Reporting: Attendance recap per SRS rules + CSV/PDF export', () => {
     });
     expect(Buffer.from(emptyFinesPdf.slice(0, 5)).toString('ascii')).toBe('%PDF-');
   });
+
+  it('separates same className ("A1") across different courses even without classId and preserves total sums', () => {
+    const mlAndPboSessions: ReportSessionDoc[] = [
+      {
+        id: 's-ml-a1',
+        courseId: 'ml',
+        practicumName: 'Machine Learning',
+        className: 'A1',
+        startsAt: '2026-11-10T08:00:00.000Z',
+        endsAt: '2026-11-10T10:00:00.000Z',
+        status: 'ditutup',
+      },
+      {
+        id: 's-pbo-a1',
+        courseId: 'pbo',
+        practicumName: 'Pemrograman Berorientasi Objek',
+        className: 'A1',
+        startsAt: '2026-11-12T08:00:00.000Z',
+        endsAt: '2026-11-12T10:00:00.000Z',
+        status: 'ditutup',
+      },
+      {
+        id: 's-ml-b1',
+        classId: 'cls-ml-b1',
+        courseId: 'ml',
+        practicumName: 'Machine Learning',
+        className: 'B1',
+        startsAt: '2026-11-14T08:00:00.000Z',
+        endsAt: '2026-11-14T10:00:00.000Z',
+        status: 'ditutup',
+      },
+    ];
+
+    const multiCourseFines: Fine[] = [
+      {
+        id: 'f-ml-1',
+        uid: 'u1',
+        sessionId: 's-ml-a1',
+        attendanceId: 's-ml-a1_u1',
+        amount: 5000,
+        currency: 'IDR',
+        status: 'paid',
+        createdAt: '2026-11-10T08:20:00.000Z',
+      },
+      {
+        id: 'f-ml-2',
+        uid: 'u2',
+        sessionId: 's-ml-a1',
+        attendanceId: 's-ml-a1_u2',
+        amount: 5000,
+        currency: 'IDR',
+        status: 'unpaid',
+        createdAt: '2026-11-10T08:25:00.000Z',
+      },
+      {
+        id: 'f-pbo-1',
+        uid: 'u3',
+        sessionId: 's-pbo-a1',
+        attendanceId: 's-pbo-a1_u3',
+        amount: 10000,
+        currency: 'IDR',
+        status: 'unpaid',
+        createdAt: '2026-11-12T08:20:00.000Z',
+      },
+      {
+        id: 'f-ml-b1-1',
+        uid: 'u1',
+        sessionId: 's-ml-b1',
+        attendanceId: 's-ml-b1_u1',
+        amount: 5000,
+        currency: 'IDR',
+        status: 'paid',
+        createdAt: '2026-11-14T08:20:00.000Z',
+      },
+    ];
+
+    const enriched = enrichFineRecords({
+      fines: multiCourseFines,
+      payments: [],
+      sessions: mlAndPboSessions,
+      classes: [],
+      students: sampleStudents,
+      laboratories: sampleLabs,
+    });
+
+    const stats = computeFinancialStatistics(enriched, []);
+
+    // Two "A1" classes from different courses stay separate (plus B1 -> 3 total class groups)
+    expect(stats.byClass).toHaveLength(3);
+    // Stable sort on equal nominal (10.000): Machine Learning before Pemrograman Berorientasi Objek
+    expect(stats.byClass[0].label).toBe('Machine Learning · Kelas A1');
+    expect(stats.byClass[0].fineCount).toBe(2);
+    expect(stats.byClass[0].totalAmount).toBe(10000);
+    expect(stats.byClass[1].label).toBe('Pemrograman Berorientasi Objek · Kelas A1');
+    expect(stats.byClass[1].fineCount).toBe(1);
+    expect(stats.byClass[1].totalAmount).toBe(10000);
+    expect(stats.byClass[2].label).toBe('Machine Learning · Kelas B1');
+    expect(stats.byClass[2].fineCount).toBe(1);
+    expect(stats.byClass[2].totalAmount).toBe(5000);
+
+    // Course dimension groups strictly by courseId regardless of className
+    expect(stats.byCourse).toHaveLength(2);
+    expect(stats.byCourse[0].label).toBe('Machine Learning');
+    expect(stats.byCourse[0].fineCount).toBe(3);
+    expect(stats.byCourse[0].totalAmount).toBe(15000);
+    expect(stats.byCourse[1].label).toBe('Pemrograman Berorientasi Objek');
+    expect(stats.byCourse[1].fineCount).toBe(1);
+    expect(stats.byCourse[1].totalAmount).toBe(10000);
+
+    // Sum of all groups must equal overall totals (no missing or double-counted fines)
+    const classSumCount = stats.byClass.reduce((sum, row) => sum + row.fineCount, 0);
+    const classSumAmount = stats.byClass.reduce((sum, row) => sum + row.totalAmount, 0);
+    const courseSumCount = stats.byCourse.reduce((sum, row) => sum + row.fineCount, 0);
+    const courseSumAmount = stats.byCourse.reduce((sum, row) => sum + row.totalAmount, 0);
+
+    expect(classSumCount).toBe(stats.totalFineCount);
+    expect(classSumAmount).toBe(stats.totalFineAmount);
+    expect(courseSumCount).toBe(stats.totalFineCount);
+    expect(courseSumAmount).toBe(stats.totalFineAmount);
+  });
 });
