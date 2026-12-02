@@ -21,7 +21,7 @@ import {
 
 let environment: RulesTestEnvironment;
 
-const userRecord = (role: 'praktikan' | 'asisten', name: string, studentCode?: string) => ({
+const userRecord = (role: 'praktikan' | 'asisten' | 'asprak' | 'aslab', name: string, studentCode?: string) => ({
   role,
   name,
   email: `${name.toLowerCase().replaceAll(' ', '.')}@example.test`,
@@ -159,6 +159,8 @@ async function seed(): Promise<void> {
     const documents: [string, string, Record<string, unknown>][] = [
       ['users', 'asprak-odd', userRecord('asisten', 'Asprak Ganjil')],
       ['users', 'asprak-even', userRecord('asisten', 'Asprak Genap')],
+      ['users', 'asprak-role', userRecord('asprak', 'Asprak Role')],
+      ['users', 'aslab-admin', userRecord('aslab', 'Aslab Admin')],
       ['users', 'student-enrolled', userRecord('praktikan', 'Mahasiswa Terdaftar', '123')],
       ['users', 'student-new', userRecord('praktikan', 'Mahasiswa Baru', '124')],
       ['users', 'student-even', userRecord('praktikan', 'Mahasiswa Genap', '456')],
@@ -170,10 +172,14 @@ async function seed(): Promise<void> {
       ['classes', 'class-genap', classRecord('asprak-even', 2)],
       ['classes', 'class-kosong', classRecord('asprak-odd', 1, 'B1')],
       ['sessions', 'session-ganjil', sessionRecord('class-ganjil', 'asprak-odd', 1)],
-      ['laboratories', 'lab-b', laboratoryRecord('Laboratorium B')],
+      ['laboratories', 'lab-b', laboratoryRecord('Laboratorium B', { courseIds: ['course-1'] })],
       ['laboratories', 'lab-c', laboratoryRecord('Laboratorium C')],
       ['sessions', 'session-with-lab', {
         ...sessionRecord('class-ganjil', 'asprak-odd', 1),
+        laboratoryId: 'lab-b',
+      }],
+      ['sessions', 'session-edit-inactive-lab', {
+        ...sessionRecord('class-ganjil', 'asprak-odd', 1, 'terjadwal'),
         laboratoryId: 'lab-b',
       }],
       ['sessions', 'session-genap', sessionRecord('class-genap', 'asprak-even', 2)],
@@ -198,6 +204,18 @@ async function seed(): Promise<void> {
         assistantUid: 'asprak-odd',
       }],
       ['schedules', 'schedule-ganjil', scheduleRecord('class-ganjil', 'asprak-odd', 1)],
+      ['schedules', 'schedule-enrollment-test', {
+        ...scheduleRecord('class-ganjil', 'asprak-odd', 1),
+        laboratoryId: 'lab-b',
+      }],
+      ['schedules', 'schedule-assistant-mismatch', {
+        ...scheduleRecord('class-ganjil', 'asprak-role', 1),
+        laboratoryId: 'lab-b',
+      }],
+      ['schedules', 'schedule-atomic-test', {
+        ...scheduleRecord('class-ganjil', 'asprak-odd', 1),
+        laboratoryId: 'lab-b',
+      }],
       ['schedules', 'schedule-genap', scheduleRecord('class-genap', 'asprak-even', 2)],
       ['enrollments', 'class-ganjil_student-enrolled', enrollmentRecord('student-enrolled', 'Mahasiswa Terdaftar', '123', 1)],
       ['enrollments', 'class-ganjil_student-new', enrollmentRecord('student-new', 'Mahasiswa Baru', '124', 1)],
@@ -398,12 +416,12 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       .rejects.toMatchObject({ code: 'permission-denied' });
     await expect(getDocs(query(
       collection(student, 'sessions'), where('classId', '==', 'class-ganjil'),
-    ))).resolves.toMatchObject({ size: 7 });
+    ))).resolves.toMatchObject({ size: 8 });
     await expect(getDocs(query(
       collection(odd, 'sessions'),
       where('assistantUid', '==', 'asprak-odd'),
       where('semesterParity', '==', 'ganjil'),
-    ))).resolves.toMatchObject({ size: 7 });
+    ))).resolves.toMatchObject({ size: 8 });
     await expect(setDoc(doc(odd, 'sessions/session-new'), sessionRecord('class-ganjil', 'asprak-odd', 1, 'terjadwal')))
       .resolves.toBeUndefined();
     await expect(setDoc(doc(odd, 'sessions/session-new-open'), sessionRecord('class-ganjil', 'asprak-odd', 1, 'dibuka')))
@@ -490,7 +508,7 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       .rejects.toMatchObject({ code: 'permission-denied' });
   });
 
-  it('limits enrollment reads and permits only valid assistant create-only enrollment', async () => {
+  it('allows Aslab enrollment writes while rejecting Asprak and praktikan enrollment writes', async () => {
     const odd = environment.authenticatedContext('asprak-odd', {
       assistantSemesterParity: 'ganjil',
     }).firestore();
@@ -498,6 +516,8 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       assistantSemesterParity: 'genap',
     }).firestore();
     const student = environment.authenticatedContext('student-enrolled').firestore();
+    const aslab = environment.authenticatedContext('aslab-admin').firestore();
+    const asprak = environment.authenticatedContext('asprak-role').firestore();
 
     expect((await getDoc(doc(student, 'enrollments/class-ganjil_student-enrolled'))).exists()).toBe(true);
     expect((await getDoc(doc(student, 'enrollments/class-missing_student-enrolled'))).exists()).toBe(false);
@@ -505,12 +525,12 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       .rejects.toMatchObject({ code: 'permission-denied' });
     await expect(setDoc(doc(even, 'enrollments/class-genap_student-even-new'), {
       ...enrollmentRecord('student-even-new', 'Mahasiswa Genap Baru', '457', 2),
-    })).resolves.toBeUndefined();
+    })).rejects.toMatchObject({ code: 'permission-denied' });
     await expect(getDocs(query(
       collection(student, 'enrollments'), where('praktikanId', '==', 'student-enrolled'),
     ))).resolves.toMatchObject({ size: 1 });
     await expect(getDocs(query(
-      collection(odd, 'enrollments'), where('classId', '==', 'class-ganjil'),
+      collection(aslab, 'enrollments'), where('classId', '==', 'class-ganjil'),
     ))).resolves.toMatchObject({ size: 2 });
     await expect(getDocs(query(
       collection(odd, 'enrollments'), where('classId', '==', 'class-genap'),
@@ -518,23 +538,147 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
 
     await expect(setDoc(doc(odd, 'enrollments/class-ganjil_student-outside'), {
       ...enrollmentRecord('student-outside', 'Mahasiswa Luar', '789', 1),
-    })).resolves.toBeUndefined();
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(student, 'enrollments/class-ganjil_student-outside'), {
+      ...enrollmentRecord('student-outside', 'Mahasiswa Luar', '789', 1),
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(asprak, 'enrollments/class-ganjil_student-outside'), {
+      ...enrollmentRecord('student-outside', 'Mahasiswa Luar', '789', 1),
+    })).rejects.toMatchObject({ code: 'permission-denied' });
     await expect(setDoc(doc(even, 'enrollments/class-ganjil_student-even'), {
       praktikanId: 'student-even', praktikanName: 'Mahasiswa Genap', studentCode: '456',
       classId: 'class-ganjil', courseId: 'course-1', semester: 1, createdAt: '2026-01-02',
     })).rejects.toMatchObject({ code: 'permission-denied' });
-    await expect(setDoc(doc(odd, 'enrollments/class-ganjil_student-enrolled'), {
+    await expect(setDoc(doc(aslab, 'enrollments/class-ganjil_student-enrolled'), {
       ...enrollmentRecord('student-enrolled', 'Mahasiswa Terdaftar', '123', 1),
       createdAt: '2026-01-02',
     })).rejects.toMatchObject({ code: 'permission-denied' });
-    await expect(updateDoc(doc(odd, 'enrollments/class-ganjil_student-enrolled'), { semester: 3 }))
+    await expect(updateDoc(doc(aslab, 'enrollments/class-ganjil_student-enrolled'), { semester: 3 }))
       .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(doc(aslab, 'enrollments/class-ganjil_student-enrolled'), {
+      semesterParity: 'genap',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(doc(aslab, 'enrollments/class-ganjil_student-enrolled'), {
+      updatedAt: serverTimestamp(),
+    })).resolves.toBeUndefined();
+    await expect(updateDoc(doc(student, 'enrollments/class-ganjil_student-enrolled'), {
+      active: false,
+    })).rejects.toMatchObject({ code: 'permission-denied' });
     await expect(deleteDoc(doc(student, 'enrollments/class-ganjil_student-enrolled')))
       .rejects.toMatchObject({ code: 'permission-denied' });
     await expect(deleteDoc(doc(even, 'enrollments/class-ganjil_student-enrolled')))
       .rejects.toMatchObject({ code: 'permission-denied' });
-    await expect(deleteDoc(doc(odd, 'enrollments/class-ganjil_student-enrolled')))
-      .resolves.toBeUndefined();
+    await expect(deleteDoc(doc(aslab, 'enrollments/class-ganjil_student-enrolled')))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+
+    const scheduleId = 'schedule-enrollment-test';
+    const schedulePayload = {
+      scheduleId,
+      praktikanId: 'student-outside',
+      classId: 'class-ganjil',
+      courseId: 'course-1',
+      laboratoryId: 'lab-b',
+      assistantUid: 'asprak-odd',
+      semester: 1,
+      semesterParity: 'ganjil',
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    const batchWrites = async (database: typeof aslab, rosterSignalClassId = 'class-ganjil') =>
+      runTransaction(database, async (transaction) => {
+        transaction.set(doc(database, 'enrollments/class-ganjil_student-outside'), {
+          praktikanId: 'student-outside', praktikanName: 'Mahasiswa Luar', studentCode: '789',
+          classId: 'class-ganjil', courseId: 'course-1', semester: 1,
+          semesterParity: 'ganjil', active: true,
+          createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+        });
+        transaction.set(doc(database, `scheduleEnrollments/${scheduleId}_student-outside`), schedulePayload);
+        transaction.set(doc(database, `rosterSignals/${scheduleId}`), {
+          scheduleId, classId: rosterSignalClassId, laboratoryId: 'lab-b',
+          updatedAt: serverTimestamp(), revision: 1,
+        });
+      });
+
+    await expect(batchWrites(aslab)).resolves.toBeUndefined();
+    await expect(batchWrites(odd)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(batchWrites(asprak)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(batchWrites(student)).rejects.toMatchObject({ code: 'permission-denied' });
+
+    const enrolledScheduleRef = doc(aslab, `scheduleEnrollments/${scheduleId}_student-outside`);
+    const rosterSignalRef = doc(aslab, `rosterSignals/${scheduleId}`);
+    await expect(runTransaction(aslab, async (transaction) => {
+      const [scheduleEnrollment, signal] = await Promise.all([
+        transaction.get(enrolledScheduleRef), transaction.get(rosterSignalRef),
+      ]);
+      transaction.update(enrolledScheduleRef, { active: false, updatedAt: serverTimestamp() });
+      transaction.update(rosterSignalRef, {
+        updatedAt: serverTimestamp(), revision: signal.data()!.revision + 1,
+      });
+      expect(scheduleEnrollment.data()!.active).toBe(true);
+    })).resolves.toBeUndefined();
+    expect((await getDoc(enrolledScheduleRef)).data()?.active).toBe(false);
+    expect((await getDoc(rosterSignalRef)).data()?.revision).toBe(2);
+    expect((await getDoc(doc(aslab, 'enrollments/class-ganjil_student-outside'))).exists()).toBe(true);
+    await expect(deleteDoc(enrolledScheduleRef)).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(rosterSignalRef)).rejects.toMatchObject({ code: 'permission-denied' });
+
+    const atomicScheduleId = 'schedule-atomic-test';
+    const atomicParentRef = doc(aslab, 'enrollments/class-ganjil_student-outside');
+    const atomicScheduleRef = doc(aslab, `scheduleEnrollments/${atomicScheduleId}_student-outside`);
+    const atomicSignalRef = doc(aslab, `rosterSignals/${atomicScheduleId}`);
+    const atomicParentBefore = (await getDoc(atomicParentRef)).data();
+    await expect(runTransaction(aslab, async (transaction) => {
+      const currentParent = await transaction.get(atomicParentRef);
+      transaction.set(atomicParentRef, {
+        praktikanId: 'student-outside', praktikanName: 'Mahasiswa Luar', studentCode: '789',
+        classId: 'class-ganjil', courseId: 'course-1', semester: 1,
+        semesterParity: 'ganjil', active: true,
+        createdAt: currentParent.data()!.createdAt, updatedAt: serverTimestamp(),
+      });
+      transaction.set(atomicScheduleRef, {
+        ...schedulePayload, scheduleId: atomicScheduleId,
+        praktikanId: 'student-outside',
+        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+      });
+      transaction.set(atomicSignalRef, {
+        scheduleId: atomicScheduleId, classId: 'class-genap', laboratoryId: 'lab-b',
+        updatedAt: serverTimestamp(), revision: 1,
+      });
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    expect((await getDoc(atomicParentRef)).data()?.createdAt).toEqual(atomicParentBefore?.createdAt);
+    expect((await getDoc(atomicParentRef)).data()?.updatedAt).toEqual(atomicParentBefore?.updatedAt);
+    expect((await getDoc(atomicScheduleRef)).exists()).toBe(false);
+    expect((await getDoc(atomicSignalRef)).exists()).toBe(false);
+
+    await expect(setDoc(doc(aslab, `scheduleEnrollments/${atomicScheduleId}_student-outside`), {
+      ...schedulePayload, scheduleId: atomicScheduleId,
+      praktikanId: 'student-outside',
+      assistantUid: 'asprak-role',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, 'scheduleEnrollments/schedule-assistant-mismatch_student-outside'), {
+      ...schedulePayload,
+      scheduleId: 'schedule-assistant-mismatch',
+      praktikanId: 'student-outside',
+      assistantUid: 'asprak-odd',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, 'scheduleEnrollments/schedule-assistant-mismatch_student-outside'), {
+      ...schedulePayload,
+      scheduleId: 'schedule-assistant-mismatch',
+      praktikanId: 'student-outside',
+      assistantUid: 'asprak-role',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, `scheduleEnrollments/${atomicScheduleId}_student-outside`), {
+      ...schedulePayload, scheduleId: atomicScheduleId,
+      praktikanId: 'student-outside',
+      semester: 2,
+      semesterParity: 'genap',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(atomicParentRef, {
+      praktikanId: 'student-outside', praktikanName: 'Mahasiswa Luar', studentCode: '789',
+      classId: 'class-ganjil', courseId: 'course-1', semester: 1,
+      semesterParity: 'genap',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
   });
 
   it('allows only canonical attendance creates for enrolled students in active lab sessions', async () => {
@@ -897,11 +1041,11 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       endsAt: Timestamp.fromMillis(Date.now() + 3_660_000),
     };
 
-    await expect(updateDoc(doc(odd, 'sessions/session-with-lab'), {
+    await expect(updateDoc(doc(odd, 'sessions/session-edit-inactive-lab'), {
       ...changes,
       laboratoryId: 'lab-b',
     })).resolves.toBeUndefined();
-    await expect(updateDoc(doc(odd, 'sessions/session-with-lab'), {
+    await expect(updateDoc(doc(odd, 'sessions/session-edit-inactive-lab'), {
       ...changes,
       laboratoryId: 'lab-c',
     })).resolves.toBeUndefined();
@@ -938,11 +1082,11 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       endsAt: Timestamp.fromMillis(Date.now() + 3_660_000),
     };
 
-    await expect(updateDoc(doc(odd, 'sessions/session-with-lab'), {
+    await expect(updateDoc(doc(odd, 'sessions/session-edit-inactive-lab'), {
       ...changes,
       laboratoryId: 'lab-b',
     })).resolves.toBeUndefined();
-    await expect(updateDoc(doc(odd, 'sessions/session-with-lab'), {
+    await expect(updateDoc(doc(odd, 'sessions/session-edit-inactive-lab'), {
       ...changes,
       laboratoryId: 'lab-c',
     })).resolves.toBeUndefined();
