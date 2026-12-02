@@ -172,6 +172,7 @@ export default function RekapScreen() {
             ) : null}
             <AttendanceSummary
               sessionId={session.id}
+              sessionStartsAt={session.startsAt}
               title="Detail Presensi Tersimpan"
               emptyMessage="Belum ada presensi yang dapat diperiksa."
               onCancelAttendance={canManageAttendance

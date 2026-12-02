@@ -1,380 +1,865 @@
+
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, Stack, type Href } from 'expo-router';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Modal,
+  PanResponder,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
 import BottomNav from '../../components/BottomNav';
-import PracticumIcon from '../../components/PracticumIcon';
-import RoleScreenHeader from '../../components/RoleScreenHeader';
-import StatusBadge from '../../components/StatusBadge';
+import DashboardHeroCard from '../../components/DashboardHeroCard';
 import { usePraktikanAttendance } from '../../hooks/useAttendanceRecords';
 import { useEnrollments } from '../../hooks/useEnrollments';
 import { useSessions } from '../../hooks/useSessions';
-import { useAuthSession } from '../auth/AuthSessionContext';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { PracticumSession } from '../../types';
 import { formatDateLong, formatTimeRange, getInitials } from '../../utils/format';
+import { isSessionEnded } from '../../utils/session';
+
+import { useAuthSession } from '../auth/AuthSessionContext';
+import NotificationStatusBanner from '../notification/NotificationStatusBanner';
+import { PAYMENT_ROUTES } from '../payment/paymentRoutes';
 import { getAuthenticatedPraktikanIdentity } from './authenticatedIdentity';
 import { deriveOpenSessions } from './praktikan.utils';
-import NotificationStatusBanner from '../notification/NotificationStatusBanner';
+
+type OverviewTab = 'open' | 'upcoming';
 
 export default function PraktikanHomeScreen() {
-  const params = useLocalSearchParams<{ attendanceFeedback?: string | string[] }>();
-  const attendanceFeedback = Array.isArray(params.attendanceFeedback)
-    ? params.attendanceFeedback[0]
-    : params.attendanceFeedback;
+  const [overviewTab, setOverviewTab] = useState<OverviewTab>('open');
+  const [notifSheetOpen, setNotifSheetOpen] = useState(false);
+
+  const [notifSheet] = useState(() => {
+    const translateY = new Animated.Value(0);
+
+    const close = () => {
+      setNotifSheetOpen(false);
+      translateY.setValue(0);
+    };
+
+    const open = () => {
+      translateY.setValue(0);
+      setNotifSheetOpen(true);
+    };
+
+    const panResponder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx),
+
+      onPanResponderMove: (_evt, gesture) => {
+        if (gesture.dy > 0) {
+          translateY.setValue(gesture.dy);
+        }
+      },
+
+      onPanResponderRelease: (_evt, gesture) => {
+        if (gesture.dy > 64 || gesture.vy > 0.35) {
+          Animated.timing(translateY, {
+            toValue: 420,
+            duration: 180,
+            useNativeDriver: true,
+          }).start(close);
+
+          return;
+        }
+
+        Animated.spring(translateY, {
+          toValue: 0,
+          useNativeDriver: true,
+          tension: 80,
+          friction: 11,
+        }).start();
+      },
+    });
+
+    return { translateY, panResponder, open, close };
+  });
+
+  // Authentication
   const authSession = useAuthSession();
-  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
+  const profile =
+    authSession?.status === 'authenticated' ? authSession.profile : null;
+
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
-  const activePraktikanId = profile?.role === 'praktikan' ? profile.uid : null;
+  const activePraktikanId =
+    profile?.role === 'praktikan' ? profile.uid : null;
+
+  // Data
   const sessionResult = useSessions();
+
   const enrollmentResult = useEnrollments(
-    activePraktikanId ? { praktikanId: activePraktikanId } : undefined,
+    activePraktikanId
+      ? { praktikanId: activePraktikanId }
+      : undefined,
   );
+
   const attendanceResult = usePraktikanAttendance(activePraktikanId);
-  const enrolledClassIds = new Set(
-    enrollmentResult.data.map((enrollment) => enrollment.classId),
+
+  const enrolledClassIds = useMemo(
+    () =>
+      new Set(
+        enrollmentResult.data.map((enrollment) => enrollment.classId),
+      ),
+    [enrollmentResult.data],
   );
-  const enrolledSessions = sessionResult.data.filter(
-    (session) => session.classId && enrolledClassIds.has(session.classId),
+
+  const enrolledSessions = useMemo(
+    () =>
+      sessionResult.data.filter(
+        (session) =>
+          session.classId && enrolledClassIds.has(session.classId),
+      ),
+    [enrolledClassIds, sessionResult.data],
   );
-  const enrolledSessionIds = new Set(enrolledSessions.map((session) => session.id));
+
+  const enrolledSessionIds = useMemo(
+    () => new Set(enrolledSessions.map((session) => session.id)),
+    [enrolledSessions],
+  );
+
+  const now = useNow(1_000);
+
   const openSessions = deriveOpenSessions(
     enrolledSessions,
     attendanceResult.data,
     activePraktikanId,
     enrolledSessionIds,
-  );
-  const enrollmentLoading = enrollmentResult.loading || sessionResult.loading;
-  const enrollmentError = enrollmentResult.error ?? sessionResult.error ?? attendanceResult.error;
-  const hasEnrollment = enrollmentResult.data.length > 0;
-  const now = useNow(1_000);
+  ).filter((session) => !isSessionEnded(session, now));
 
-  const handleOpenSchedule = () => router.push('/schedule');
-  const handleOpenAttendance = () => router.push('/praktikan/attendance');
-  const handleOpenHistory = () => router.push('/praktikan/riwayat');
-  const handleOpenPermit = () => router.push('/praktikan/permit');
-  const handleOpenReview = () => router.push('/praktikan/review');
+  const upcomingSessions = useMemo(
+    () =>
+      enrolledSessions
+        .filter(
+          (session) =>
+            session.status === 'terjadwal' &&
+            !isSessionEnded(session, now),
+        )
+        .sort(
+          (a, b) =>
+            Date.parse(a.startsAt) - Date.parse(b.startsAt),
+        )
+        .slice(0, 5),
+    [enrolledSessions, now],
+  );
+
+  const enrollmentLoading =
+    enrollmentResult.loading || sessionResult.loading;
+
+  const enrollmentError =
+    enrollmentResult.error ??
+    sessionResult.error ??
+    attendanceResult.error;
+
+  const hasEnrollment = enrollmentResult.data.length > 0;
+
+  const recentAttendances = useMemo(() => {
+    const sessionById = new Map(
+      sessionResult.data.map((item) => [item.id, item]),
+    );
+
+    return [...attendanceResult.data]
+      .filter((item) => item.status !== 'dibatalkan')
+      .sort(
+        (a, b) =>
+          Date.parse(b.attendedAt) - Date.parse(a.attendedAt),
+      )
+      .slice(0, 5)
+      .map((item) => ({
+        attendance: item,
+        session: sessionById.get(item.sessionId),
+      }));
+  }, [attendanceResult.data, sessionResult.data]);
+
+  const notificationCount = openSessions.length;
+
+  // Navigation
+  const handleOpenSchedule = () =>
+    router.replace('/schedule/schedules' as Href);
+
+  const handleOpenSessions = () => router.push('/schedule');
+
+  const handleOpenAttendance = () =>
+    router.push('/praktikan/qr-scan' as Href);
+
+  const handleOpenHistory = () =>
+    router.push('/praktikan/attendance' as Href);
+
+  const handleOpenPermit = () =>
+    router.push('/praktikan/permit');
+
+  const handleOpenReview = () =>
+    router.push('/praktikan/review');
+
   const handleOpenMaps = () => router.push('/maps');
+
+  const handleOpenFines = () =>
+    router.push(PAYMENT_ROUTES.fineList as Href);
+
+  const handleOpenPaymentHistory = () =>
+    router.push(PAYMENT_ROUTES.paymentHistory as Href);
+
   const handleOpenSession = (sessionId: string) => {
-    router.push({ pathname: '/schedule/[id]', params: { id: sessionId } });
+    router.push({
+      pathname: '/schedule/[id]',
+      params: { id: sessionId },
+    });
+  };
+
+  const handleOpenPresensi = (sessionId: string) => {
+    handleOpenSession(sessionId);
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <RoleScreenHeader
-        eyebrow="Peran Praktikan"
-        title="Beranda Praktikan"
-        subtitle="Pantau sesi yang sedang dibuka dan kehadiranmu."
-      />
+    <SafeAreaView
+      style={styles.container}
+      edges={['top', 'left', 'right']}
+    >
+      <Stack.Screen options={{ headerShown: false }} />
 
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.body}>
-          <NotificationStatusBanner />
-          {attendanceFeedback ? (
-            <View style={styles.attendanceFeedback} accessibilityLiveRegion="polite">
-              <Ionicons name="checkmark-circle" size={20} color={colors.success} />
-              <Text style={styles.attendanceFeedbackText}>{attendanceFeedback}</Text>
-            </View>
-          ) : null}
-          {activePraktikan ? (
-            <View style={styles.identityCard}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{getInitials(activePraktikan.name)}</Text>
-              </View>
-              <View style={styles.identityCopy}>
-                <Text style={styles.greeting} numberOfLines={1}>
-                  Halo, {activePraktikan.name}!
+        {/* Header */}
+        <View style={styles.topRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Buka profil"
+            onPress={() => router.replace('/profile' as Href)}
+            style={({ pressed }) => [
+              styles.avatar,
+              pressed && styles.avatarPressed,
+            ]}
+          >
+            <Text style={styles.avatarText}>
+              {activePraktikan
+                ? getInitials(activePraktikan.name)
+                : 'PR'}
+            </Text>
+          </Pressable>
+
+          <View style={styles.topCopy}>
+            <Text style={styles.greeting} numberOfLines={1}>
+              Halo, {activePraktikan?.name ?? 'Praktikan'}
+            </Text>
+
+            {activePraktikan?.studentCode ? (
+              <Text style={styles.subGreeting}>
+                {activePraktikan.studentCode}
+              </Text>
+            ) : null}
+          </View>
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Buka riwayat notifikasi"
+            onPress={notifSheet.open}
+            style={({ pressed }) => [
+              styles.bellButton,
+              pressed && styles.bellButtonPressed,
+            ]}
+          >
+            <Ionicons
+              name="notifications-outline"
+              size={20}
+              color={colors.primaryDark}
+            />
+
+            {notificationCount > 0 ? (
+              <View style={styles.bellBadge}>
+                <Text style={styles.bellBadgeText}>
+                  {notificationCount > 9
+                    ? '9+'
+                    : String(notificationCount)}
                 </Text>
-                {activePraktikan.studentCode ? (
-                  <Text style={styles.identityMeta}>{activePraktikan.studentCode}</Text>
-                ) : null}
               </View>
-            </View>
-          ) : null}
-          {!activePraktikan ? (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyIcon}>
-                <Ionicons name="person-outline" size={26} color={colors.primary} />
+            ) : null}
+          </Pressable>
+        </View>
+
+        <NotificationStatusBanner />
+
+        {/* Profile warning */}
+        {!activePraktikan ? (
+          <View style={styles.groupedCard}>
+            <View style={styles.emptyCardBody}>
+              <View style={styles.emptyIconCircle}>
+                <Ionicons
+                  name="person-outline"
+                  size={22}
+                  color={colors.primaryDark}
+                />
               </View>
-              <Text style={styles.emptyTitle}>Profil praktikan belum tersedia</Text>
+
+              <Text style={styles.emptyTitle}>
+                Profil praktikan belum tersedia
+              </Text>
+
               <Text style={styles.emptyDescription}>
-                Data profil akun belum tersedia. Coba muat ulang sesi atau masuk kembali.
+                Data profil akun belum tersedia. Coba muat ulang sesi
+                atau masuk kembali.
               </Text>
             </View>
-          ) : null}
+          </View>
+        ) : null}
 
-          {activePraktikan ? (
+        {activePraktikan ? (
+          <>
+            {/* Quick menu */}
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Pintasan</Text>
+
               <View style={styles.quickGrid}>
                 <QuickCard
                   icon="qr-code-outline"
                   title="Presensi"
-                  caption="Buka sesi dan pilih lokasi atau Scan QR Asprak"
+                  caption="Scan QR presensi"
                   onPress={handleOpenAttendance}
                 />
+
                 <QuickCard
                   icon="calendar-outline"
                   title="Sesi"
                   caption="Lihat semua sesi praktikum"
                   onPress={handleOpenSchedule}
                 />
+
                 <QuickCard
                   icon="time-outline"
                   title="Riwayat"
                   caption="Lihat catatan kehadiranmu"
                   onPress={handleOpenHistory}
                 />
+
+                <QuickCard
+                  icon="receipt-outline"
+                  title="Tagihan"
+                  caption="Lihat dan bayar denda praktikum"
+                  onPress={handleOpenFines}
+                />
+
+                <QuickCard
+                  icon="card-outline"
+                  title="Riwayat Bayar"
+                  caption="Transaksi dan status pembayaran"
+                  onPress={handleOpenPaymentHistory}
+                />
+
                 <QuickCard
                   icon="document-text-outline"
                   title="Ajukan Izin"
-                  caption="Kirim izin dan pantau statusnya"
+                  caption="Kirim izin praktikum"
                   onPress={handleOpenPermit}
                 />
+
                 <QuickCard
                   icon="chatbubble-ellipses-outline"
                   title="Ulasan"
-                  caption="Beri ulasan setelah praktikum selesai"
+                  caption="Beri ulasan praktikum"
                   onPress={handleOpenReview}
                 />
+
                 <QuickCard
                   icon="map-outline"
                   title="Maps"
-                  caption="Lokasi dan aktivitas laboratorium"
+                  caption="Lokasi laboratorium"
                   onPress={handleOpenMaps}
                 />
               </View>
             </View>
-          ) : null}
 
-          {activePraktikan ? (
-            <View style={styles.section}>
-              <View style={styles.sectionHeading}>
-                <View style={styles.sectionCopy}>
-                  <Text style={styles.sectionTitle}>Sesi Menunggu Presensi</Text>
-                  <Text style={styles.sectionSubtitle}>
-                    Sesi terbuka yang belum kamu ikuti.
-                  </Text>
-                </View>
-                <View style={styles.countBadge}>
-                  <Text style={styles.countText}>{openSessions.length}</Text>
-                </View>
+            {/* Attendance summary */}
+            <DashboardHeroCard
+              eyebrow="Kehadiran tercatat"
+              primaryValue={String(attendanceResult.data.length)}
+              unit="hadir"
+              icon="checkmark-done-outline"
+              stats={[
+                {
+                  label: 'Kelas',
+                  value: String(enrollmentResult.data.length),
+                  icon: 'school-outline',
+                },
+                {
+                  label: 'Total sesi',
+                  value: String(enrolledSessions.length),
+                  icon: 'layers-outline',
+                },
+                {
+                  label: 'Terbuka',
+                  value: String(openSessions.length),
+                  icon: 'time-outline',
+                },
+              ]}
+            />
+
+            {/* Session overview */}
+            <View style={styles.overviewSection}>
+              <View style={styles.folderTabRow}>
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{
+                    selected: overviewTab === 'open',
+                  }}
+                  onPress={() => setOverviewTab('open')}
+                  style={[
+                    styles.folderTab,
+                    overviewTab === 'open' && styles.folderTabActive,
+                  ]}
+                >
+                  <View style={styles.folderTabLabelRow}>
+                    <Text
+                      style={[
+                        styles.folderTabText,
+                        overviewTab === 'open' &&
+                          styles.folderTabTextActive,
+                      ]}
+                    >
+                      Perlu presensi
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.folderCountPill,
+                        overviewTab === 'open' &&
+                          styles.folderCountPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.folderCountText,
+                          overviewTab === 'open' &&
+                            styles.folderCountTextActive,
+                        ]}
+                      >
+                        {openSessions.length}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {overviewTab === 'open' ? (
+                    <View style={styles.folderIndicator} />
+                  ) : null}
+                </Pressable>
+
+                <Pressable
+                  accessibilityRole="tab"
+                  accessibilityState={{
+                    selected: overviewTab === 'upcoming',
+                  }}
+                  onPress={() => setOverviewTab('upcoming')}
+                  style={[
+                    styles.folderTab,
+                    overviewTab === 'upcoming' &&
+                      styles.folderTabActive,
+                  ]}
+                >
+                  <View style={styles.folderTabLabelRow}>
+                    <Text
+                      style={[
+                        styles.folderTabText,
+                        overviewTab === 'upcoming' &&
+                          styles.folderTabTextActive,
+                      ]}
+                    >
+                      Mendatang
+                    </Text>
+
+                    <View
+                      style={[
+                        styles.folderCountPill,
+                        overviewTab === 'upcoming' &&
+                          styles.folderCountPillActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.folderCountText,
+                          overviewTab === 'upcoming' &&
+                            styles.folderCountTextActive,
+                        ]}
+                      >
+                        {upcomingSessions.length}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {overviewTab === 'upcoming' ? (
+                    <View style={styles.folderIndicator} />
+                  ) : null}
+                </Pressable>
               </View>
 
-              {enrollmentLoading ? (
-                <View style={styles.emptySessionCard}>
-                  <ActivityIndicator color={colors.primary} />
-                  <Text style={styles.emptySessionDescription}>
-                    Memuat sesi dan data pendaftaran dari Firestore...
+              <View style={styles.groupedCard}>
+                <View style={styles.groupedHeader}>
+                  <Text style={styles.groupedHeaderTitle}>
+                    {overviewTab === 'open'
+                      ? 'Sesi menunggu presensi'
+                      : 'Jadwal praktikum berikutnya'}
                   </Text>
-                </View>
-              ) : enrollmentError ? (
-                <View style={styles.emptySessionCard}>
-                  <View style={styles.emptySessionIcon}>
-                    <Ionicons name="cloud-offline-outline" size={24} color={colors.danger} />
-                  </View>
-                  <Text style={styles.emptySessionTitle}>Jadwal tidak dapat dimuat</Text>
-                  <Text style={styles.emptySessionDescription}>{enrollmentError}</Text>
-                  <TouchableOpacity
-                    style={styles.secondaryAction}
-                    onPress={() => {
-                      sessionResult.retry();
-                      enrollmentResult.retry();
-                      attendanceResult.retry();
-                    }}
-                    activeOpacity={0.85}
+
+                  <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Coba muat ulang jadwal"
-                  >
-                    <Text style={styles.secondaryActionText}>Coba Lagi</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : openSessions.length === 0 ? (
-                <View style={styles.emptySessionCard}>
-                  <View style={styles.emptySessionIcon}>
-                    <Ionicons name="calendar-clear-outline" size={24} color={colors.primary} />
-                  </View>
-                  <Text style={styles.emptySessionTitle}>
-                    Tidak ada sesi terbuka yang menunggu presensi
-                  </Text>
-                  <Text style={styles.emptySessionDescription}>
-                    {hasEnrollment
-                      ? 'Saat ini tidak ada sesi terbuka yang belum kamu ikuti.'
-                      : 'Data enrollment akun belum tersedia. Hubungi asisten untuk menghubungkan akun ke kelas praktikum.'}
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.secondaryAction}
                     onPress={handleOpenSchedule}
-                    activeOpacity={0.85}
-                    accessibilityRole="button"
-                    accessibilityLabel="Lihat jadwal praktikum"
+                    style={styles.headerActionPill}
                   >
-                    <Text style={styles.secondaryActionText}>Lihat Jadwal</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={styles.sessionList}>
-                  {openSessions.map((session) => (
-                    <OpenSessionCard
-                      key={session.id}
-                      session={session}
-                      now={now}
-                      onPress={() => handleOpenSession(session.id)}
+                    <Text style={styles.headerActionText}>
+                      Lihat jadwal
+                    </Text>
+                    <Ionicons
+                      name="chevron-forward"
+                      size={13}
+                      color={colors.primaryDark}
                     />
-                  ))}
+                  </Pressable>
                 </View>
-              )}
-            </View>
-          ) : null}
 
-          {activePraktikan ? (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Pintasan</Text>
-              <View style={styles.quickGrid}>
-                <QuickCard
-                  icon="calendar-outline"
-                  title="Sesi"
-                  caption="Lihat semua sesi praktikum"
-                  onPress={handleOpenSchedule}
-                />
-                <QuickCard
-                  icon="document-text-outline"
-                  title="Ajukan Izin"
-                  caption="Kirim izin dan pantau statusnya"
-                  onPress={handleOpenPermit}
-                />
-                <QuickCard
-                  icon="chatbubble-ellipses-outline"
-                  title="Ulasan"
-                  caption="Beri ulasan setelah praktikum selesai"
-                  onPress={handleOpenReview}
-                />
-                <QuickCard
-                  icon="map-outline"
-                  title="Maps"
-                  caption="Lokasi dan aktivitas laboratorium"
-                  onPress={handleOpenMaps}
-                />
+                {enrollmentLoading ? (
+                  <View style={styles.emptyCardBody}>
+                    <ActivityIndicator color={colors.primary} />
+                    <Text style={styles.emptyDescription}>
+                      Memuat sesi dan data pendaftaran dari Firestore...
+                    </Text>
+                  </View>
+                ) : enrollmentError ? (
+                  <View style={styles.emptyCardBody}>
+                    <View style={styles.emptyIconCircleDanger}>
+                      <Ionicons
+                        name="cloud-offline-outline"
+                        size={22}
+                        color={colors.danger}
+                      />
+                    </View>
+
+                    <Text style={styles.emptyTitle}>
+                      Jadwal tidak dapat dimuat
+                    </Text>
+
+                    <Text style={styles.emptyDescription}>
+                      {enrollmentError}
+                    </Text>
+
+                    <Pressable
+                      style={styles.secondaryPill}
+                      onPress={() => {
+                        sessionResult.retry();
+                        enrollmentResult.retry();
+                        attendanceResult.retry();
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel="Coba muat ulang jadwal"
+                    >
+                      <Text style={styles.secondaryPillText}>
+                        Coba lagi
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : overviewTab === 'open' ? (
+                  openSessions.length === 0 ? (
+                    <View style={styles.emptyCardBody}>
+                      <View style={styles.emptyIconCircle}>
+                        <Ionicons
+                          name="checkmark-done-outline"
+                          size={22}
+                          color={colors.primaryDark}
+                        />
+                      </View>
+
+                      <Text style={styles.emptyTitle}>
+                        Tidak ada sesi menunggu presensi
+                      </Text>
+
+                      <Text style={styles.emptyDescription}>
+                        {hasEnrollment
+                          ? 'Saat ini tidak ada sesi terbuka yang belum kamu ikuti.'
+                          : 'Data enrollment akun belum tersedia. Hubungi asisten untuk menghubungkan akun ke kelas praktikum.'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View>
+                      {openSessions.map((session, index) => (
+                        <OpenSessionRow
+                          key={session.id}
+                          session={session}
+                          now={now}
+                          bordered={index > 0}
+                          onPress={() =>
+                            handleOpenPresensi(session.id)
+                          }
+                        />
+                      ))}
+                    </View>
+                  )
+                ) : upcomingSessions.length === 0 ? (
+                  <View style={styles.emptyCardBody}>
+                    <View style={styles.emptyIconCircle}>
+                      <Ionicons
+                        name="calendar-outline"
+                        size={22}
+                        color={colors.primaryDark}
+                      />
+                    </View>
+
+                    <Text style={styles.emptyTitle}>
+                      Belum ada jadwal mendatang
+                    </Text>
+
+                    <Text style={styles.emptyDescription}>
+                      Sesi terjadwal dari kelas yang kamu ikuti akan
+                      tampil di sini.
+                    </Text>
+                  </View>
+                ) : (
+                  <View>
+                    {upcomingSessions.map((session, index) => (
+                      <Pressable
+                        key={session.id}
+                        accessibilityRole="button"
+                        onPress={() =>
+                          handleOpenSession(session.id)
+                        }
+                        style={[
+                          styles.upcomingRow,
+                          index > 0 && styles.sessionRowBorder,
+                        ]}
+                      >
+                        <View style={styles.sessionIcon}>
+                          <Ionicons
+                            name="time-outline"
+                            size={18}
+                            color={colors.primaryDark}
+                          />
+                        </View>
+
+                        <View style={styles.sessionCopy}>
+                          <Text
+                            style={styles.sessionTitle}
+                            numberOfLines={1}
+                          >
+                            {session.practicumName}
+                          </Text>
+
+                          <Text
+                            style={styles.sessionMeta}
+                            numberOfLines={1}
+                          >
+                            Kelas {session.className} ·{' '}
+                            {formatDateLong(session.startsAt)}
+                          </Text>
+
+                          <Text
+                            style={styles.sessionMeta}
+                            numberOfLines={1}
+                          >
+                            {formatTimeRange(
+                              session.startsAt,
+                              session.endsAt,
+                            )}
+                          </Text>
+                        </View>
+
+                        <Ionicons
+                          name="chevron-forward"
+                          size={16}
+                          color={colors.inkMuted}
+                        />
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
               </View>
             </View>
-          ) : null}
-
-        </View>
+          </>
+        ) : null}
       </ScrollView>
 
       <BottomNav />
+
+      {/* Notification bottom sheet */}
+      <Modal
+        visible={notifSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={notifSheet.close}
+      >
+        <View style={styles.sheetRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Tutup notifikasi"
+            onPress={notifSheet.close}
+            style={styles.sheetBackdrop}
+          />
+
+          <Animated.View
+            style={[
+              styles.sheet,
+              {
+                transform: [
+                  { translateY: notifSheet.translateY },
+                ],
+              },
+            ]}
+            {...notifSheet.panResponder.panHandlers}
+          >
+            <View style={styles.sheetDragHandle}>
+              <View style={styles.sheetGrabber} />
+
+              <View style={styles.sheetHeader}>
+                <Text style={styles.sheetTitle}>Notifikasi</Text>
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Tutup"
+                  onPress={notifSheet.close}
+                  style={styles.sheetClose}
+                >
+                  <Ionicons
+                    name="close"
+                    size={20}
+                    color={colors.inkSoft}
+                  />
+                </Pressable>
+              </View>
+            </View>
+
+            <ScrollView
+              style={styles.sheetList}
+              contentContainerStyle={styles.sheetListContent}
+              onScrollEndDrag={(event) => {
+                if (event.nativeEvent.contentOffset.y < -36) {
+                  notifSheet.close();
+                }
+              }}
+            >
+              {openSessions.length === 0 &&
+              recentAttendances.length === 0 ? (
+                <View style={styles.emptyCardBody}>
+                  <View style={styles.emptyIconCircle}>
+                    <Ionicons
+                      name="notifications-off-outline"
+                      size={22}
+                      color={colors.primaryDark}
+                    />
+                  </View>
+
+                  <Text style={styles.emptyTitle}>
+                    Belum ada notifikasi
+                  </Text>
+
+                  <Text style={styles.emptyDescription}>
+                    Pengingat sesi presensi dibuka dan riwayat
+                    aktivitas terbaru akan tampil di sini.
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {openSessions.map((session) => (
+                    <Pressable
+                      key={`open-${session.id}`}
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setNotifSheetOpen(false);
+                        handleOpenPresensi(session.id);
+                      }}
+                      style={styles.notifRow}
+                    >
+                      <View style={styles.notifIconActive}>
+                        <Ionicons
+                          name="qr-code-outline"
+                          size={18}
+                          color={colors.primary}
+                        />
+                      </View>
+
+                      <View style={styles.notifCopy}>
+                        <Text
+                          style={styles.notifTitle}
+                          numberOfLines={1}
+                        >
+                          Sesi presensi dibuka
+                        </Text>
+
+                        <Text
+                          style={styles.notifBody}
+                          numberOfLines={2}
+                        >
+                          {session.practicumName} · Kelas{' '}
+                          {session.className} (
+                          {formatTimeRange(
+                            session.startsAt,
+                            session.endsAt,
+                          )}
+                          )
+                        </Text>
+                      </View>
+
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color={colors.inkMuted}
+                      />
+                    </Pressable>
+                  ))}
+
+                  {recentAttendances.map(
+                    ({ attendance, session }) => (
+                      <View
+                        key={`att-${attendance.sessionId}`}
+                        style={styles.notifRow}
+                      >
+                        <View style={styles.notifIconDone}>
+                          <Ionicons
+                            name="checkmark-done-outline"
+                            size={17}
+                            color={colors.primaryDark}
+                          />
+                        </View>
+
+                        <View style={styles.notifCopy}>
+                          <Text
+                            style={styles.notifTitle}
+                            numberOfLines={1}
+                          >
+                            {attendance.status === 'izin'
+                              ? 'Izin tercatat'
+                              : 'Presensi tercatat'}
+                          </Text>
+
+                          <Text
+                            style={styles.notifBody}
+                            numberOfLines={2}
+                          >
+                            {session
+                              ? `${session.practicumName} · Kelas ${session.className}`
+                              : 'Sesi praktikum'}
+                          </Text>
+                        </View>
+                      </View>
+                    ),
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </Animated.View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-function useNow(intervalMs: number) {
-  const [now, setNow] = useState(() => Date.now());
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
-  }, [intervalMs]);
-
-  return now;
-}
-
-function getRemainingSessionMs(endsAt: string, now: number) {
-  return new Date(endsAt).getTime() - now;
-}
-
-function formatSessionCountdown(remainingMs: number) {
-  if (Number.isNaN(remainingMs)) return 'Batas waktu tidak tersedia';
-  if (remainingMs <= 0) return 'Batas presensi terlewat';
-
-  const totalSeconds = Math.floor(remainingMs / 1000);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-
-  if (hours > 0) return `Sisa ${hours}j ${minutes}m ${seconds}d`;
-  if (minutes > 0) return `Sisa ${minutes}m ${seconds}d`;
-  return `Sisa ${seconds}d`;
-}
-
-function OpenSessionCard({
-  session,
-  now,
-  onPress,
-}: {
-  session: PracticumSession;
-  now: number;
-  onPress: () => void;
-}) {
-  const remainingMs = getRemainingSessionMs(session.endsAt, now);
-  const countdown = formatSessionCountdown(remainingMs);
-  const isUrgent = remainingMs <= 10 * 60 * 1000;
-  return (
-    <TouchableOpacity
-      style={styles.sessionCard}
-      onPress={onPress}
-      activeOpacity={0.85}
-      accessibilityRole="button"
-      accessibilityLabel={`Lihat sesi ${session.practicumName}, kelas ${session.className}, ${countdown}`}
-    >
-      <View style={styles.sessionTop}>
-        <View style={styles.sessionIcon}>
-          <PracticumIcon practicumName={session.practicumName} size={22} />
-        </View>
-        <View style={styles.sessionCopy}>
-          <Text style={styles.sessionTitle} numberOfLines={2}>
-            {session.practicumName}
-          </Text>
-          <Text style={styles.sessionClass}>Kelas {session.className}</Text>
-        </View>
-        <StatusBadge status={session.status} />
-      </View>
-
-      <View style={styles.metaRow}>
-        <View style={styles.metaItem}>
-          <Ionicons name="calendar-outline" size={14} color={colors.primary} />
-          <Text style={styles.metaText}>{formatDateLong(session.startsAt)}</Text>
-        </View>
-        <View style={styles.metaItem}>
-          <Ionicons name="time-outline" size={14} color={colors.primary} />
-          <Text style={styles.metaText}>
-            {formatTimeRange(session.startsAt, session.endsAt)}
-          </Text>
-        </View>
-      </View>
-
-      <View style={styles.sessionFooter}>
-        <View style={styles.sessionStatus}>
-          <Text style={styles.pendingText}>Belum presensi</Text>
-          <View style={[styles.countdownChip, isUrgent ? styles.countdownChipUrgent : null]}>
-            <Ionicons
-              name="time-outline"
-              size={13}
-              color={isUrgent ? colors.danger : colors.warning}
-            />
-            <Text style={[styles.countdownText, isUrgent ? styles.countdownUrgent : null]}>
-              {countdown}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.sessionAction}>
-          <Text style={styles.sessionActionText}>Lihat Sesi</Text>
-          <Ionicons name="chevron-forward" size={15} color={colors.primary} />
-        </View>
-      </View>
-    </TouchableOpacity>
-  );
-}
+/* =========================================================
+   QUICK CARD
+========================================================= */
 
 function QuickCard({
   icon,
@@ -388,377 +873,782 @@ function QuickCard({
   onPress: () => void;
 }) {
   return (
-    <TouchableOpacity
-      style={styles.quickCard}
-      onPress={onPress}
-      activeOpacity={0.85}
+    <Pressable
       accessibilityRole="button"
-      accessibilityLabel={title}
+      accessibilityLabel={`${title}. ${caption}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.quickCard,
+        pressed && styles.quickCardPressed,
+      ]}
     >
-      <View style={styles.quickIcon}>
-        <Ionicons name={icon} size={19} color={colors.primary} />
-      </View>
-      <Text style={styles.quickTitle}>{title}</Text>
-      <Text style={styles.quickCaption}>{caption}</Text>
-    </TouchableOpacity>
+      {({ pressed }) => (
+        <>
+          <View
+            style={[
+              styles.quickIconCircle,
+              pressed && styles.quickIconCirclePressed,
+            ]}
+          >
+            <Ionicons
+              name={icon}
+              size={21}
+              color={
+                pressed ? colors.textOnPrimary : colors.primaryDark
+              }
+            />
+          </View>
+
+          <Text style={styles.quickTitle} numberOfLines={1}>
+            {title}
+          </Text>
+
+          <Text style={styles.quickCaption} numberOfLines={2}>
+            {caption}
+          </Text>
+        </>
+      )}
+    </Pressable>
   );
 }
+
+/* =========================================================
+   SESSION TIME
+========================================================= */
+
+function useNow(intervalMs: number) {
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(
+      () => setNow(Date.now()),
+      intervalMs,
+    );
+
+    return () => clearInterval(timer);
+  }, [intervalMs]);
+
+  return now;
+}
+
+function getRemainingSessionMs(endsAt: string, now: number) {
+  return new Date(endsAt).getTime() - now;
+}
+
+function formatSessionCountdown(remainingMs: number) {
+  if (Number.isNaN(remainingMs)) {
+    return 'Batas waktu tidak tersedia';
+  }
+
+  if (remainingMs <= 0) {
+    return 'Sudah melewati jam presensi';
+  }
+
+  const totalSeconds = Math.floor(remainingMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return `Sisa ${hours}j ${minutes}m ${seconds}d`;
+  }
+
+  if (minutes > 0) {
+    return `Sisa ${minutes}m ${seconds}d`;
+  }
+
+  return `Sisa ${seconds}d`;
+}
+
+/* =========================================================
+   OPEN SESSION ROW
+========================================================= */
+
+function OpenSessionRow({
+  session,
+  now,
+  bordered,
+  onPress,
+}: {
+  session: PracticumSession;
+  now: number;
+  bordered: boolean;
+  onPress: () => void;
+}) {
+  const remainingMs = getRemainingSessionMs(
+    session.endsAt,
+    now,
+  );
+
+  const countdown = formatSessionCountdown(remainingMs);
+  const isUrgent = remainingMs <= 10 * 60 * 1000;
+
+  return (
+    <Pressable
+      style={({ pressed }) => [
+        styles.sessionRow,
+        bordered && styles.sessionRowBorder,
+        pressed && styles.rowPressed,
+      ]}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`Lihat sesi ${session.practicumName}, kelas ${session.className}, ${countdown}`}
+    >
+      {({ pressed }) => (
+        <>
+          <View style={styles.sessionTop}>
+            <View style={styles.sessionIcon}>
+              <Ionicons
+                name="book-outline"
+                size={19}
+                color={colors.primary}
+              />
+            </View>
+
+            <View style={styles.sessionCopy}>
+              <Text
+                style={styles.sessionTitle}
+                numberOfLines={2}
+              >
+                {session.practicumName}
+              </Text>
+
+              <Text style={styles.sessionMeta}>
+                Kelas {session.className} ·{' '}
+                {formatDateLong(session.startsAt)}
+              </Text>
+
+              <Text style={styles.sessionMeta}>
+                {formatTimeRange(
+                  session.startsAt,
+                  session.endsAt,
+                )}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.sessionFooter}>
+            <View
+              style={[
+                styles.countdownPill,
+                isUrgent && styles.countdownPillUrgent,
+              ]}
+            >
+              <Ionicons
+                name="time-outline"
+                size={13}
+                color={isUrgent ? colors.danger : colors.warning}
+              />
+
+              <Text
+                style={[
+                  styles.countdownText,
+                  isUrgent && styles.countdownUrgent,
+                ]}
+              >
+                {countdown}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.checkInBtn,
+                pressed && styles.checkInBtnPressed,
+              ]}
+            >
+              <Text style={styles.checkInText}>Presensi</Text>
+
+              <Ionicons
+                name="arrow-forward"
+                size={14}
+                color={colors.textOnPrimary}
+              />
+            </View>
+          </View>
+        </>
+      )}
+    </Pressable>
+  );
+}
+
+/* =========================================================
+   STYLES
+========================================================= */
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
+
   content: {
-    flexGrow: 1,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
     paddingBottom: spacing.xxxl,
+    gap: spacing.xl,
   },
-  body: {
-    width: '100%',
-    maxWidth: 720,
-    alignSelf: 'center',
-    gap: spacing.lg,
-    paddingHorizontal: spacing.xl,
-  },
-  identityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  attendanceFeedback: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.md,
-    borderRadius: radius.md,
-    backgroundColor: colors.successBg,
-  },
-  attendanceFeedbackText: {
-    flex: 1,
-    color: colors.success,
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  avatar: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
-  },
-  avatarText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 16,
-  },
-  identityCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  greeting: {
-    color: colors.primaryDeep,
-    fontFamily: fonts.heading,
-    fontSize: 17,
-  },
-  identityMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 11,
-  },
-  emptyCard: {
-    width: '100%',
-    alignItems: 'center',
-    gap: spacing.sm,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  emptyIcon: {
-    width: 52,
-    height: 52,
-    marginBottom: spacing.xs,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySofter,
-  },
-  emptyTitle: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 15,
-    textAlign: 'center',
-  },
-  emptyDescription: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-    lineHeight: 18,
-    textAlign: 'center',
-  },
-  primaryAction: {
-    minHeight: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: spacing.xs,
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primary,
-  },
-  primaryActionText: {
-    color: colors.textOnPrimary,
-    fontFamily: fonts.bold,
-    fontSize: 12,
-  },
-  section: {
-    width: '100%',
-    gap: spacing.md,
-  },
-  sectionHeading: {
+
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.md,
   },
-  sectionCopy: {
+
+  topCopy: {
     flex: 1,
-    minWidth: 0,
-    gap: 2,
+    gap: 1,
   },
+
+  greeting: {
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 22,
+    lineHeight: 28,
+    letterSpacing: -0.4,
+  },
+
+  subGreeting: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+
+  avatar: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  avatarPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.94 }],
+  },
+
+  avatarText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
+  bellButton: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.pill,
+    backgroundColor: '#FDF2F6',
+    borderWidth: 1,
+    borderColor: '#F5D6E3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+
+  bellButtonPressed: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+    transform: [{ scale: 0.94 }],
+  },
+
+  bellBadge: {
+    position: 'absolute',
+    top: -3,
+    right: -3,
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    borderWidth: 2,
+    borderColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  bellBadgeText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 9.5,
+    fontVariant: ['tabular-nums'],
+  },
+
+  /* Quick menu */
+
+  section: {
+    gap: spacing.md,
+  },
+
   sectionTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.heading,
     fontSize: 17,
   },
-  sectionSubtitle: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
+
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.sm,
   },
-  countBadge: {
-    minWidth: 30,
-    height: 30,
+
+  quickCard: {
+    width: '48%',
+    flexGrow: 1,
+    minHeight: 132,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+    gap: spacing.xs,
+  },
+
+  quickCardPressed: {
+    backgroundColor: colors.primarySofter,
+    transform: [{ scale: 0.98 }],
+  },
+
+  quickIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.sm,
+  },
+
+  quickIconCirclePressed: {
+    backgroundColor: colors.primary,
+  },
+
+  quickTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
+  quickCaption: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+
+  /* Overview */
+
+  overviewSection: {
+    gap: 0,
+  },
+
+  folderTabRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 4,
+  },
+
+  folderTab: {
+    flex: 1,
+    paddingTop: 12,
+    paddingBottom: 10,
+    paddingHorizontal: spacing.md,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    backgroundColor: '#F6F0F3',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  folderTabActive: {
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderBottomWidth: 0,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+  },
+
+  folderTabLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+
+  folderTabText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+
+  folderTabTextActive: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+  },
+
+  folderCountPill: {
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.07)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  folderCountPillActive: {
+    backgroundColor: colors.primarySofter,
+  },
+
+  folderCountText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+
+  folderCountTextActive: {
+    color: colors.primaryDark,
+  },
+
+  folderIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+
+  groupedCard: {
+    borderRadius: radius.xl,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+    overflow: 'hidden',
+    shadowColor: colors.ink,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.05,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+
+  groupedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 12,
+    backgroundColor: '#FAF6F8',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(43, 18, 32, 0.06)',
+  },
+
+  groupedHeaderTitle: {
+    flex: 1,
+    color: colors.inkSoft,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  headerActionPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
   },
-  countText: {
+
+  headerActionText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
     fontSize: 12,
   },
-  sessionList: {
-    width: '100%',
-    gap: spacing.md,
-  },
-  sessionCard: {
-    width: '100%',
-    gap: spacing.md,
+
+  /* Session rows */
+
+  sessionRow: {
     padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    gap: spacing.md,
     backgroundColor: colors.surface,
-    ...shadows.card,
   },
+
+  upcomingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
+    backgroundColor: colors.surface,
+  },
+
+  sessionRowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(43, 18, 32, 0.06)',
+  },
+
+  rowPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+
   sessionTop: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.md,
   },
+
   sessionIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.primarySofter,
   },
+
   sessionCopy: {
     flex: 1,
-    minWidth: 0,
     gap: 2,
   },
+
   sessionTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 15,
+    fontSize: 14,
     lineHeight: 20,
   },
-  sessionClass: {
-    color: colors.textSecondary,
+
+  sessionMeta: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    minWidth: 0,
-    gap: spacing.xs,
-  },
-  metaText: {
-    flexShrink: 1,
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-  },
+
   sessionFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  sessionStatus: {
-    flexShrink: 1,
-    gap: 4,
-  },
-  pendingText: {
-    color: colors.warning,
-    fontFamily: fonts.bold,
-    fontSize: 11,
-  },
-  countdownChip: {
+
+  countdownPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
     gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: radius.sm,
-    borderWidth: 1,
-    borderColor: colors.warning,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
     backgroundColor: colors.warningBg,
   },
-  countdownChipUrgent: {
-    borderColor: colors.danger,
+
+  countdownPillUrgent: {
     backgroundColor: colors.dangerBg,
   },
+
   countdownText: {
     color: colors.warning,
     fontFamily: fonts.bold,
-    fontSize: 11,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
+
   countdownUrgent: {
     color: colors.danger,
   },
-  sessionAction: {
+
+  checkInBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 2,
+    gap: 5,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 9,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
   },
-  sessionActionText: {
-    color: colors.primary,
+
+  checkInBtnPressed: {
+    backgroundColor: colors.primaryDark,
+  },
+
+  checkInText: {
+    color: colors.textOnPrimary,
     fontFamily: fonts.bold,
-    fontSize: 11,
+    fontSize: 12,
   },
-  emptySessionCard: {
-    width: '100%',
+
+  /* Empty states */
+
+  emptyCardBody: {
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
     alignItems: 'center',
     gap: spacing.sm,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
   },
-  emptySessionIcon: {
-    width: 46,
-    height: 46,
-    marginBottom: spacing.xs,
+
+  emptyIconCircle: {
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.primarySofter,
   },
-  emptySessionTitle: {
-    color: colors.text,
+
+  emptyIconCircleDanger: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  emptyTitle: {
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 15,
     textAlign: 'center',
   },
-  emptySessionDescription: {
-    color: colors.textSecondary,
+
+  emptyDescription: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
   },
-  secondaryAction: {
-    minHeight: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+
+  secondaryPill: {
     marginTop: spacing.xs,
-    paddingHorizontal: spacing.lg,
+    minHeight: 40,
+    paddingHorizontal: spacing.xl,
     borderRadius: radius.pill,
     backgroundColor: colors.primarySofter,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  secondaryActionText: {
+
+  secondaryPillText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
-    fontSize: 11,
+    fontSize: 13,
   },
-  quickGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
+
+  /* Notification sheet */
+
+  sheetRoot: {
+    flex: 1,
+    justifyContent: 'flex-end',
   },
-  quickCard: {
-    flexGrow: 1,
-    flexBasis: '45%',
-    minHeight: 96,
-    alignItems: 'center',
-    padding: spacing.md,
-    gap: 3,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.border,
+
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(43, 18, 32, 0.24)',
+  },
+
+  sheet: {
+    maxHeight: '72%',
     backgroundColor: colors.surface,
-    ...shadows.card,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.md,
   },
-  quickIcon: {
-    width: 32,
-    height: 32,
-    marginBottom: 2,
-    borderRadius: radius.sm,
+
+  sheetDragHandle: {
+    gap: spacing.md,
+  },
+
+  sheetGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.16)',
+    alignSelf: 'center',
+  },
+
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+
+  sheetTitle: {
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 18,
+  },
+
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+
+  sheetList: {
+    maxHeight: 360,
+  },
+
+  sheetListContent: {
+    gap: spacing.xs,
+    paddingVertical: 4,
+  },
+
+  notifRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: '#FAF6F8',
+  },
+
+  notifIconActive: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  quickTitle: {
-    color: colors.text,
+
+  notifIconDone: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  notifCopy: {
+    flex: 1,
+    gap: 2,
+  },
+
+  notifTitle: {
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 13,
-    textAlign: 'center',
+    fontSize: 13.5,
   },
-  quickCaption: {
-    color: colors.textSecondary,
+
+  notifBody: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 10,
-    lineHeight: 14,
-    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 17,
   },
 });

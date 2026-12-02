@@ -1,8 +1,7 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { Link, router, useLocalSearchParams, type ExternalPathString } from 'expo-router';
-import QRCode from 'react-native-qrcode-svg';
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ScrollViewInstance } from 'react-native';
 import {
   ActivityIndicator,
   Alert,
@@ -14,12 +13,11 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { ScrollViewInstance } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AttendanceDetailModal from '../../components/AttendanceDetailModal';
 import AttendanceLocationDetails from '../../components/AttendanceLocationDetails';
-import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import { SupportContactCard } from '../../components/DashboardWidgets';
 import StatusBadge from '../../components/StatusBadge';
@@ -28,24 +26,31 @@ import { useEnrollments } from '../../hooks/useEnrollments';
 import { useSessions } from '../../hooks/useSessions';
 import type { CurrentUser } from '../../lib/currentSession';
 import {
+  attendanceServiceMode,
   cancelAttendance,
   checkIn,
-  closeSession,
   issueAttendanceQr,
-  openSession,
   type AttendanceRecord,
 } from '../../services/attendanceService';
 import type { EnrollmentRecord } from '../../services/enrollmentService';
-import { useAuthSession } from '../auth/AuthSessionContext';
-import { manageHref } from '../crud/crud.utils';
-import { formatDateLong, formatTime } from '../../utils/format';
-import { getEffectiveSessionStatus, getLabLabel, getMeetingNumber } from '../../utils/session';
-import { getCourseById } from '../../utils/academic';
+import { closeSession, openSession } from '../../services/sessionControlService';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import type { MutationResult } from '../../types';
-import { acquireDeviceLocation } from '../../utils/location';
+import { getCourseById } from '../../utils/academic';
 import { createAttendanceLink } from '../../utils/attendanceLink';
 import { createAttendanceQrLink } from '../../utils/attendanceQr';
+import { formatDateLong, formatTime } from '../../utils/format';
+import { acquireDeviceLocation } from '../../utils/location';
+import { getEffectiveSessionStatus, getLabLabel, getMeetingNumber } from '../../utils/session';
+import {
+  getLinkedFinesForRecord,
+  resolveStoredLateMinutes,
+  type AttendanceMonitorFilter,
+} from '../assistant/lateAttendance.utils';
+import { useAuthSession } from '../auth/AuthSessionContext';
+import { manageHref } from '../crud/crud.utils';
+import { FINE_STATUS_LABELS, type Fine } from '../payment/payment.types';
+import { formatRupiah } from '../payment/payment.utils';
 
 type PendingSessionAction = 'open' | 'close' | 'checkin';
 
@@ -193,6 +198,15 @@ export default function SessionDetailScreen() {
     const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
     return attendance?.status === 'hadir';
   });
+  const onTimePraktikans = presentPraktikans.filter((praktikan) => {
+    const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
+    return attendance?.lateStatus === 'tepat_waktu';
+  });
+  const latePraktikans = presentPraktikans.filter((praktikan) => {
+    const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
+    return attendance?.lateStatus === 'terlambat';
+  });
+  const unevaluatedPresentCount = presentPraktikans.length - onTimePraktikans.length - latePraktikans.length;
   const sickPraktikans = rosterEntries.filter((praktikan) => {
     const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
     return attendance?.status === 'izin' && attendance.excuseReason === 'sakit';
@@ -286,8 +300,64 @@ export default function SessionDetailScreen() {
   const [selectedAttendance, setSelectedAttendance] = useState<AttendanceRecord | null>(null);
   const [cancelRecord, setCancelRecord] = useState<AttendanceRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  const [rosterFilter, setRosterFilter] = useState<AttendanceMonitorFilter>('all');
+  const [sessionFines, setSessionFines] = useState<Fine[]>([]);
   const canManageAttendance = Boolean(
     isAssistant && profile?.uid && session?.assistantUid === profile.uid,
+  );
+
+  // S4-UI-18: Baca ringkasan denda sesi ini secara read-only untuk monitoring Asprak.
+  useEffect(() => {
+    if (!isAssistant || attendanceServiceMode !== 'firestore' || !sessionId) return undefined;
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void import('../../services/paymentService')
+      .then(({ subscribeToSessionFines }) => {
+        if (!active) return;
+        unsub = subscribeToSessionFines(
+          sessionId,
+          (fines) => {
+            if (active) setSessionFines(fines);
+          },
+          () => {
+            if (active) setSessionFines([]);
+          },
+        );
+      })
+      .catch(() => {
+        if (active) setSessionFines([]);
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [isAssistant, sessionId]);
+
+  const filteredRosterEntries = useMemo(() => {
+    if (rosterFilter === 'all') return rosterEntries;
+    return rosterEntries.filter((praktikan) => {
+      const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
+      if (rosterFilter === 'terlambat') {
+        return attendance?.status === 'hadir' && attendance.lateStatus === 'terlambat';
+      }
+      if (rosterFilter === 'tepat_waktu') {
+        return attendance?.status === 'hadir' && attendance.lateStatus === 'tepat_waktu';
+      }
+      if (rosterFilter === 'izin') {
+        return attendance?.status === 'izin';
+      }
+      if (rosterFilter === 'dibatalkan') {
+        return attendance?.status === 'dibatalkan';
+      }
+      return true;
+    });
+  }, [rosterEntries, attendanceByPraktikan, rosterFilter]);
+
+  const selectedAttendanceFines = useMemo(
+    () => (selectedAttendance ? getLinkedFinesForRecord(selectedAttendance, sessionFines) : []),
+    [selectedAttendance, sessionFines],
   );
 
   const handleBack = () => {
@@ -295,7 +365,7 @@ export default function SessionDetailScreen() {
       router.back();
       return;
     }
-    router.replace('/schedule');
+    router.replace('/schedule/schedules');
   };
 
   const showActionResult = (
@@ -504,11 +574,11 @@ export default function SessionDetailScreen() {
     : isAssistant
       ? session?.status === 'terjadwal'
         ? attendanceWindowElapsed
-          ? 'Jadwal sesi ini sudah berakhir (WIB) dan tidak dapat dibuka.'
+          ? 'Sudah melewati jam presensi.'
           : 'Buka sesi saat praktikum dimulai.'
         : session?.status === 'dibuka'
           ? attendanceWindowElapsed
-            ? 'Waktu sesi sudah berakhir (WIB); sesi sedang ditutup otomatis.'
+            ? 'Sudah melewati jam presensi.'
             : 'Tutup sesi setelah praktikum selesai.'
           : 'Sesi ini sudah ditutup.'
       : !activePraktikanId
@@ -529,7 +599,9 @@ export default function SessionDetailScreen() {
             ? 'Presensi tersedia setelah asisten membuka sesi.'
             : session?.status === 'ditutup'
               ? 'Presensi tidak tersedia karena sesi sudah ditutup.'
-              : 'Pastikan detail sesi benar sebelum melakukan presensi.';
+              : attendanceWindowElapsed
+                ? 'Sudah melewati jam presensi.'
+                : 'Pastikan detail sesi benar sebelum melakukan presensi.';
   const actionConfirmation = pendingAction === 'open'
     ? {
       title: 'Buka sesi praktikum?',
@@ -702,6 +774,8 @@ export default function SessionDetailScreen() {
 
                   <View style={styles.statsGrid}>
                     <AttendanceStat label="Hadir" value={presentPraktikans.length} tone="success" />
+                    <AttendanceStat label="Tepat Waktu" value={onTimePraktikans.length} tone="success" />
+                    <AttendanceStat label="Terlambat" value={latePraktikans.length} tone="danger" />
                     <AttendanceStat label="Izin" value={excusedPraktikans.length} tone="info" />
                     <AttendanceStat label="Sakit" value={sickPraktikans.length} tone="info" />
                     <AttendanceStat
@@ -711,6 +785,12 @@ export default function SessionDetailScreen() {
                     />
                     <AttendanceStat label="Total" value={enrollmentTotalKnown ? enrolledPraktikans.length : rosterEntries.length} />
                   </View>
+                  {unevaluatedPresentCount > 0 ? (
+                    <Text style={styles.actionHint}>
+                      {unevaluatedPresentCount} presensi hadir belum memiliki evaluasi keterlambatan
+                      dari backend.
+                    </Text>
+                  ) : null}
 
                   {enrollmentTotalKnown ? (
                     <>
@@ -816,8 +896,41 @@ export default function SessionDetailScreen() {
                   <View style={styles.rosterHeading}>
                     <Text style={styles.rosterTitle}>Daftar Praktikan</Text>
                     <Text style={styles.rosterCount}>
-                      {enrollmentLoading ? 'Memuat...' : `${rosterEntries.length} mahasiswa`}
+                      {enrollmentLoading ? 'Memuat...' : `${filteredRosterEntries.length} mahasiswa`}
                     </Text>
+                  </View>
+                  <View style={styles.rosterFilterRow} accessibilityRole="tablist">
+                    {[
+                      { key: 'all' as const, label: `Semua (${rosterEntries.length})` },
+                      { key: 'terlambat' as const, label: `Terlambat (${latePraktikans.length})` },
+                      { key: 'tepat_waktu' as const, label: `Tepat Waktu (${onTimePraktikans.length})` },
+                      { key: 'izin' as const, label: `Izin (${excusedPraktikans.length + sickPraktikans.length})` },
+                    ].map((opt) => {
+                      const selected = rosterFilter === opt.key;
+                      return (
+                        <Pressable
+                          key={opt.key}
+                          accessibilityRole="tab"
+                          accessibilityState={{ selected }}
+                          onPress={() => setRosterFilter(opt.key)}
+                          style={[
+                            styles.rosterFilterChip,
+                            selected && (opt.key === 'terlambat'
+                              ? styles.rosterFilterChipDanger
+                              : styles.rosterFilterChipActive),
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.rosterFilterText,
+                              selected && styles.rosterFilterTextActive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
                   </View>
                   {enrollmentError ? (
                     <Text style={styles.actionHint}>
@@ -825,18 +938,38 @@ export default function SessionDetailScreen() {
                       tetap ditampilkan di bawah.
                     </Text>
                   ) : null}
-                  {rosterEntries.map((praktikan) => {
+                  {filteredRosterEntries.length === 0 ? (
+                    <Text style={styles.actionHint}>
+                      {rosterFilter === 'terlambat'
+                        ? 'Tidak ada praktikan yang terdeteksi terlambat oleh backend pada sesi ini.'
+                        : 'Tidak ada praktikan untuk filter yang dipilih.'}
+                    </Text>
+                  ) : null}
+                  {filteredRosterEntries.map((praktikan) => {
                     const attendance = attendanceByPraktikan.get(praktikan.praktikanId);
                     const isExcused = attendance?.status === 'izin';
                     const isCancelled = attendance?.status === 'dibatalkan';
                     const hasAttended = attendance?.status === 'hadir';
+                    const isLate = hasAttended && attendance?.lateStatus === 'terlambat';
+                    const isOnTime = hasAttended && attendance?.lateStatus === 'tepat_waktu';
+                    const linkedFines = attendance
+                      ? getLinkedFinesForRecord(attendance, sessionFines)
+                      : [];
+                    const primaryFine = linkedFines[0] ?? null;
+                    const lateMinutes = attendance
+                      ? resolveStoredLateMinutes(attendance, primaryFine)
+                      : null;
                     const statusLabel = isCancelled
                       ? 'Presensi dibatalkan'
                       : isExcused
                         ? attendance.excuseReason === 'sakit' ? 'Sakit' : 'Izin lainnya'
-                        : hasAttended
-                          ? `Hadir · ${formatTime(attendance.attendedAt)} WIB`
-                          : session.status === 'ditutup' ? 'Alpha' : 'Belum melakukan presensi';
+                        : isLate
+                          ? `Terlambat${lateMinutes !== null && lateMinutes > 0 ? ` (${lateMinutes} menit)` : ''} · ${formatTime(attendance.attendedAt)} WIB`
+                          : isOnTime
+                            ? `Tepat Waktu · ${formatTime(attendance.attendedAt)} WIB`
+                            : hasAttended
+                              ? `Hadir · ${formatTime(attendance.attendedAt)} WIB`
+                              : session.status === 'ditutup' ? 'Alpha' : 'Belum melakukan presensi';
                     const methodLabel = attendance?.attendanceMethod
                       ? ` · ${attendance.attendanceMethod === 'qr' ? 'QR Asprak' : 'Lokasi'}`
                       : '';
@@ -864,10 +997,16 @@ export default function SessionDetailScreen() {
                         </View>
                         <View style={styles.personCopy}>
                           <Text style={styles.personName}>{praktikan.praktikanName}</Text>
-                          <Text style={styles.personDetail}>
+                          <Text style={[styles.personDetail, isLate && styles.personDetailLate]}>
                             {praktikan.semester ? `Semester ${praktikan.semester} · ` : ''}
                             {statusLabel}{methodLabel}
                           </Text>
+                          {primaryFine ? (
+                            <Text style={styles.personDetailFine}>
+                              Tagihan: {formatRupiah(primaryFine.amount)} · {FINE_STATUS_LABELS[primaryFine.status]}
+                              {linkedFines.length > 1 ? ` (+${linkedFines.length - 1} lainnya)` : ''}
+                            </Text>
+                          ) : null}
                           {typeof attendance?.distanceMeters === 'number' ? (
                             <Text style={styles.personDetail}>
                               Jarak {Math.round(attendance.distanceMeters)} m
@@ -1034,10 +1173,12 @@ export default function SessionDetailScreen() {
       />
       <AttendanceDetailModal
         record={selectedAttendance}
+        fine={selectedAttendanceFines[0] ?? null}
+        fines={selectedAttendanceFines}
+        sessionStartsAt={session?.startsAt}
         onClose={() => setSelectedAttendance(null)}
         onCancel={canManageAttendance ? handleRequestCancel : undefined}
       />
-      <BottomNav />
     </SafeAreaView>
   );
 }
@@ -1049,7 +1190,7 @@ function AttendanceStat({
 }: {
   label: string;
   value: number;
-  tone?: 'default' | 'success' | 'warning' | 'info';
+  tone?: 'default' | 'success' | 'warning' | 'info' | 'danger';
 }) {
   return (
     <View
@@ -1058,6 +1199,7 @@ function AttendanceStat({
         tone === 'success' && styles.statSuccess,
         tone === 'warning' && styles.statWarning,
         tone === 'info' && styles.statInfo,
+        tone === 'danger' && styles.statDanger,
       ]}
     >
       <Text style={styles.statLabel}>{label}</Text>
@@ -1624,5 +1766,48 @@ const styles = StyleSheet.create({
     color: colors.textOnPrimary,
     fontFamily: fonts.bold,
     fontSize: 13,
+  },
+  statDanger: {
+    backgroundColor: colors.dangerBg,
+  },
+  rosterFilterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: spacing.sm,
+  },
+  rosterFilterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.primarySofter,
+  },
+  rosterFilterChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  rosterFilterChipDanger: {
+    borderColor: colors.danger,
+    backgroundColor: colors.danger,
+  },
+  rosterFilterText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
+  rosterFilterTextActive: {
+    color: colors.textOnPrimary,
+  },
+  personDetailLate: {
+    color: colors.danger,
+    fontFamily: fonts.semiBold,
+  },
+  personDetailFine: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+    marginTop: 2,
   },
 });

@@ -15,6 +15,7 @@ import {
   buildDeviceTokenDocId,
   buildDeviceTokenPayload,
   createNotificationRegistrationResult,
+  getNotificationFailureReason,
   isValidDeviceInstallationId,
   isValidPushToken,
   normalizeNotificationPlatform,
@@ -82,7 +83,7 @@ function isCurrentUser(uid: string): boolean {
 }
 
 function getFailureReason(error: unknown): string {
-  return getErrorMessage(getErrorKind(error)).message;
+  return getNotificationFailureReason(error);
 }
 
 const DEVTOKEN_DEBUG_TAG = '[DEVTOKEN]';
@@ -369,7 +370,7 @@ export async function registerDeviceForPush(uid: string): Promise<NotificationRe
     if (permission === 'denied') {
       logNotificationDebug('register:stop', { stage: 'permission-denied' });
       return createNotificationRegistrationResult(false, 'denied', {
-        reason: 'Izin notifikasi ditolak.',
+        reason: getErrorMessage('notification-permission').message,
       });
     }
     if (permission !== 'granted') {
@@ -388,7 +389,7 @@ export async function registerDeviceForPush(uid: string): Promise<NotificationRe
     if (!token) {
       logNotificationDebug('register:stop', { stage: 'token-unavailable' });
       return createNotificationRegistrationResult(false, 'error', {
-        reason: 'Token FCM tidak tersedia.',
+        reason: getErrorMessage('token-unavailable').message,
       });
     }
     if (!isCurrentUser(currentUid)) {

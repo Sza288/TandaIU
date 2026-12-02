@@ -1,2 +1,7 @@
 node_modules/
 lib/
+.secret.local
+.secret.*
+.env
+.env.*
+!.env.example

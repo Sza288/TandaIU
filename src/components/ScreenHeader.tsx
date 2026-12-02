@@ -14,7 +14,6 @@ type Props = {
 
 export default function ScreenHeader({
   title,
-  eyebrow,
   right,
   onBack,
   fallbackHref = '/home',
@@ -45,7 +44,6 @@ export default function ScreenHeader({
       </TouchableOpacity>
 
       <View style={styles.center}>
-        {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>
@@ -66,9 +64,9 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   iconButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -92,7 +90,7 @@ const styles = StyleSheet.create({
     color: colors.primaryDeep,
   },
   rightSlot: {
-    width: 40,
+    width: 44,
     alignItems: 'flex-end',
   },
 });
