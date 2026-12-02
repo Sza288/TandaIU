@@ -1220,4 +1220,266 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       ),
     ).resolves.toBeUndefined();
   });
+
+  it('allows enrolled praktikan to read attendanceQrTokens on full session (lab+schedule+catalog) within 10 get/exists budget and enforces QR negative cases', async () => {
+    const token = 'C'.repeat(43);
+    const now = Date.now();
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      const seedQrSession = async (
+        id: string,
+        status: 'dibuka' | 'ditutup',
+        startsAtMs: number,
+        endsAtMs: number,
+        qrPatch: Record<string, unknown> = {},
+      ) => {
+        await setDoc(doc(adminDb, 'sessions', id), {
+          ...sessionRecord(
+            'class-ganjil',
+            'asprak-odd',
+            1,
+            status,
+            Timestamp.fromMillis(startsAtMs),
+            Timestamp.fromMillis(endsAtMs),
+          ),
+          laboratoryId: 'lab-b',
+          scheduleId: 'schedule-ganjil',
+        });
+        await setDoc(doc(adminDb, 'attendanceQrTokens', id), {
+          sessionId: id,
+          token,
+          issuedBy: 'asprak-odd',
+          issuedAt: Timestamp.fromMillis(now - 5_000),
+          expiresAt: Timestamp.fromMillis(now + 120_000),
+          revokedAt: null,
+          revokedBy: null,
+          ...qrPatch,
+        });
+      };
+
+      await seedQrSession('session-qr-active', 'dibuka', now - 5 * 60_000, now + 55 * 60_000);
+      await seedQrSession('session-qr-revoked', 'dibuka', now - 5 * 60_000, now + 55 * 60_000, {
+        revokedAt: Timestamp.fromMillis(now - 1_000),
+        revokedBy: 'asprak-odd',
+      });
+      await seedQrSession('session-qr-expired', 'dibuka', now - 5 * 60_000, now + 55 * 60_000, {
+        expiresAt: Timestamp.fromMillis(now - 1_000),
+      });
+      await seedQrSession('session-qr-closed', 'ditutup', now - 60 * 60_000, now - 5 * 60_000);
+    });
+
+    const enrolled = environment.authenticatedContext('student-enrolled').firestore();
+    const unenrolled = environment.authenticatedContext('student-outside').firestore();
+
+    // Positif: praktikan terdaftar dapat membaca attendanceQrTokens pada sesi lengkap (lab+schedule+catalog)
+    const tokenSnap = await getDoc(doc(enrolled, 'attendanceQrTokens/session-qr-active'));
+    expect(tokenSnap.exists()).toBe(true);
+
+    // Negatif read token: tanpa enrollment & sesi ditutup ditolak
+    await expect(
+      getDoc(doc(unenrolled, 'attendanceQrTokens/session-qr-active')),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      getDoc(doc(enrolled, 'attendanceQrTokens/session-qr-closed')),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+
+    // Positif create attendance QR (sesudah startsAt) -> lulus
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-qr-active_student-enrolled'),
+        attendanceRecord('session-qr-active', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).resolves.toBeUndefined();
+
+    // Negatif: duplikat presensi -> ditolak
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-qr-active_student-enrolled'),
+        attendanceRecord('session-qr-active', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+
+    // Negatif: QR dicabut, QR kedaluwarsa, tanpa enrollment, sesi ditutup -> ditolak
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-qr-revoked_student-enrolled'),
+        attendanceRecord('session-qr-revoked', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-qr-expired_student-enrolled'),
+        attendanceRecord('session-qr-expired', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(
+        doc(unenrolled, 'attendances/session-qr-active_student-outside'),
+        attendanceRecord('session-qr-active', 'student-outside', 'Mahasiswa Luar', 'qr', token),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(
+      setDoc(
+        doc(enrolled, 'attendances/session-qr-closed_student-enrolled'),
+        attendanceRecord('session-qr-closed', 'student-enrolled', 'Mahasiswa Terdaftar', 'qr', token),
+      ),
+    ).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('allows owning assistant and aslab to manage schedules and sessions while rejecting non-owners and invalid transitions', async () => {
+    const now = Date.now();
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, 'users', 'aslab-admin'), {
+        role: 'aslab',
+        name: 'Aslab Admin',
+        email: 'aslab.admin@example.test',
+        authProvider: 'password',
+        active: true,
+      });
+      await setDoc(doc(adminDb, 'sessions', 'session-expired-terjadwal'), sessionRecord(
+        'class-ganjil',
+        'asprak-odd',
+        1,
+        'terjadwal',
+        Timestamp.fromMillis(now - 120 * 60_000),
+        Timestamp.fromMillis(now - 60 * 60_000),
+      ));
+    });
+
+    const odd = environment.authenticatedContext('asprak-odd', {
+      assistantSemesterParity: 'ganjil',
+    }).firestore();
+    const even = environment.authenticatedContext('asprak-even', {
+      assistantSemesterParity: 'genap',
+    }).firestore();
+    const aslab = environment.authenticatedContext('aslab-admin').firestore();
+
+    const validLabSchedule = {
+      classId: 'class-ganjil',
+      courseId: 'course-1',
+      dayOfWeek: 3,
+      startTime: '09:00',
+      endTime: '11:00',
+      laboratoryId: 'lab-b',
+      jumlahPertemuan: 14,
+      semesterParity: 'ganjil',
+      assistantUid: 'asprak-odd',
+    };
+
+    // --- Schedules: Asisten pemilik ---
+    await expect(setDoc(doc(odd, 'schedules/sched-odd-new'), validLabSchedule))
+      .resolves.toBeUndefined();
+    await expect(updateDoc(doc(odd, 'schedules/sched-odd-new'), {
+      startTime: '10:00',
+      endTime: '12:00',
+      jumlahPertemuan: 12,
+    })).resolves.toBeUndefined();
+
+    // --- Schedules: Asisten bukan pemilik ditolak ---
+    await expect(setDoc(doc(even, 'schedules/sched-even-forged'), validLabSchedule))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(doc(even, 'schedules/sched-odd-new'), {
+      startTime: '13:00',
+      endTime: '15:00',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(doc(even, 'schedules/sched-odd-new')))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+
+    await expect(deleteDoc(doc(odd, 'schedules/sched-odd-new')))
+      .resolves.toBeUndefined();
+
+    // --- Schedules: Aslab (validSchedule) ---
+    await expect(setDoc(doc(aslab, 'schedules/sched-aslab-new'), validLabSchedule))
+      .resolves.toBeUndefined();
+    await expect(updateDoc(doc(aslab, 'schedules/sched-aslab-new'), {
+      laboratoryId: 'lab-c',
+      dayOfWeek: 4,
+    })).resolves.toBeUndefined();
+    // Negatif validSchedule: lab tidak ada, course tidak cocok, field ilegal, jumlahPertemuan diluar batas
+    await expect(setDoc(doc(aslab, 'schedules/sched-aslab-bad-lab'), {
+      ...validLabSchedule,
+      laboratoryId: 'lab-missing',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, 'schedules/sched-aslab-bad-course'), {
+      ...validLabSchedule,
+      courseId: 'course-2',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, 'schedules/sched-aslab-extra'), {
+      ...validLabSchedule,
+      extraField: true,
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(aslab, 'schedules/sched-aslab-bad-count'), {
+      ...validLabSchedule,
+      jumlahPertemuan: 25,
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(doc(aslab, 'schedules/sched-aslab-new')))
+      .resolves.toBeUndefined();
+
+    // --- Sessions: Asisten pemilik (buat, ganti sesi, buka, tutup, hapus) ---
+    const newSessionPayload = {
+      ...sessionRecord(
+        'class-ganjil',
+        'asprak-odd',
+        1,
+        'terjadwal',
+        Timestamp.fromMillis(now + 30 * 60_000),
+        Timestamp.fromMillis(now + 150 * 60_000),
+      ),
+      laboratoryId: 'lab-b',
+      scheduleId: 'schedule-ganjil',
+    };
+    await expect(setDoc(doc(odd, 'sessions/session-odd-flow'), newSessionPayload))
+      .resolves.toBeUndefined();
+    // Ganti sesi (waktu & lab)
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), {
+      startsAt: Timestamp.fromMillis(now + 60 * 60_000),
+      endsAt: Timestamp.fromMillis(now + 180 * 60_000),
+      laboratoryId: 'lab-c',
+    })).resolves.toBeUndefined();
+    // Transisi tidak valid: terjadwal -> ditutup ditolak
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), { status: 'ditutup' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    // Asisten bukan pemilik ditolak membuka/mengubah/menghapus
+    await expect(updateDoc(doc(even, 'sessions/session-odd-flow'), { status: 'dibuka' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(doc(even, 'sessions/session-odd-flow')))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    // Buka sesi: terjadwal -> dibuka
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), { status: 'dibuka' }))
+      .resolves.toBeUndefined();
+    // Transisi tidak valid: dibuka -> terjadwal ditolak
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), { status: 'terjadwal' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    // Tutup sesi: dibuka -> ditutup
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), { status: 'ditutup' }))
+      .resolves.toBeUndefined();
+    // Transisi tidak valid: ditutup -> dibuka ditolak
+    await expect(updateDoc(doc(odd, 'sessions/session-odd-flow'), { status: 'dibuka' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    // Membuka sesi terjadwal yang sudah melewati endsAt ditolak
+    await expect(updateDoc(doc(odd, 'sessions/session-expired-terjadwal'), { status: 'dibuka' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(doc(odd, 'sessions/session-odd-flow')))
+      .resolves.toBeUndefined();
+
+    // --- Sessions: Aslab (buat, ganti sesi, buka, tutup, hapus, dan transisi tidak valid ditolak) ---
+    await expect(setDoc(doc(aslab, 'sessions/session-aslab-flow'), newSessionPayload))
+      .resolves.toBeUndefined();
+    await expect(updateDoc(doc(aslab, 'sessions/session-aslab-flow'), {
+      startsAt: Timestamp.fromMillis(now + 45 * 60_000),
+      endsAt: Timestamp.fromMillis(now + 165 * 60_000),
+      laboratoryId: 'lab-c',
+    })).resolves.toBeUndefined();
+    await expect(updateDoc(doc(aslab, 'sessions/session-aslab-flow'), { status: 'ditutup' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(doc(aslab, 'sessions/session-aslab-flow'), { status: 'dibuka' }))
+      .resolves.toBeUndefined();
+    await expect(updateDoc(doc(aslab, 'sessions/session-aslab-flow'), { status: 'ditutup' }))
+      .resolves.toBeUndefined();
+    await expect(updateDoc(doc(aslab, 'sessions/session-aslab-flow'), { status: 'dibuka' }))
+      .rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(deleteDoc(doc(aslab, 'sessions/session-aslab-flow')))
+      .resolves.toBeUndefined();
+  });
 });

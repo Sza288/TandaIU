@@ -37,15 +37,16 @@ service cloud.firestore {
     }
 
     function isAslab() {
+      let userDoc = get(userPath(request.auth.uid));
       return isSignedIn()
-        && exists(userPath(request.auth.uid))
-        && get(userPath(request.auth.uid)).data.keys().hasAll(['role', 'name', 'email'])
-        && get(userPath(request.auth.uid)).data.role == 'aslab'
-        && get(userPath(request.auth.uid)).data.name is string
-        && get(userPath(request.auth.uid)).data.email is string
+        && userDoc != null
+        && userDoc.data.keys().hasAll(['role', 'name', 'email'])
+        && userDoc.data.role == 'aslab'
+        && userDoc.data.name is string
+        && userDoc.data.email is string
         && (
-          !get(userPath(request.auth.uid)).data.keys().hasAny(['active'])
-          || get(userPath(request.auth.uid)).data.active == true
+          !userDoc.data.keys().hasAny(['active'])
+          || userDoc.data.active == true
         );
     }
 
@@ -399,10 +400,7 @@ service cloud.firestore {
     function validScheduledSessionClientUpdate(existing, incoming) {
       return existing.status == 'terjadwal'
         && incoming.status == 'terjadwal'
-        && incoming.startsAt is timestamp
-        && incoming.endsAt is timestamp
         && incoming.endsAt > incoming.startsAt
-        && validSessionOptionalRefs(incoming)
         && incoming.classId == existing.classId
         && incoming.courseId == existing.courseId
         && incoming.practicumName == existing.practicumName
@@ -489,6 +487,61 @@ service cloud.firestore {
         && data.lantai <= 6
         && data.createdAt is string
         && data.updatedAt is string;
+    }
+
+    function validSchedule(data) {
+      let classDoc = get(
+        /databases/$(database)/documents/classes/$(data.classId)
+      );
+
+      return data.keys().hasAll([
+          'classId', 'courseId', 'dayOfWeek', 'startTime',
+          'endTime', 'semesterParity', 'assistantUid'
+        ])
+        && data.keys().hasOnly([
+          'classId', 'courseId', 'dayOfWeek', 'startTime',
+          'endTime', 'semesterParity', 'assistantUid',
+          'laboratoryId', 'room', 'jumlahPertemuan'
+        ])
+        && data.classId is string
+        && data.courseId is string
+        && data.assistantUid is string
+        && data.dayOfWeek is int
+        && data.dayOfWeek >= 0
+        && data.dayOfWeek <= 6
+        && data.startTime is string
+        && data.endTime is string
+        && (
+          (
+            data.keys().hasAny(['laboratoryId'])
+            && data.laboratoryId is string
+            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId))
+          )
+          ||
+          (
+            data.keys().hasAny(['room'])
+            && data.room is string
+          )
+        )
+        && (
+          !data.keys().hasAny(['jumlahPertemuan'])
+          || (
+            data.jumlahPertemuan is int
+            && data.jumlahPertemuan >= 1
+            && data.jumlahPertemuan <= 20
+          )
+        )
+        && classDoc != null
+        && classDoc.data.semester is int
+        && classDoc.data.assistantUid is string
+        && data.assistantUid == classDoc.data.assistantUid
+        && data.courseId == classDoc.data.courseId
+        && data.semesterParity == classDoc.data.semesterParity
+        && courseMatchesSemester(
+          classDoc.data.courseId,
+          classDoc.data.semester,
+          classDoc.data.semesterParity
+        );
     }
 
     function scheduleRecordInAssistantScope(data) {
@@ -626,12 +679,13 @@ service cloud.firestore {
     }
 
     function attendanceEnrollmentExists(classId, courseId, semester) {
-      let enrollmentId = classId + '_' + request.auth.uid;
-      let enrollmentPath = /databases/$(database)/documents/enrollments/$(enrollmentId);
+      let enrollmentDoc = get(
+        /databases/$(database)/documents/enrollments/$(classId + '_' + request.auth.uid)
+      );
 
-      return exists(enrollmentPath)
+      return enrollmentDoc != null
         && attendanceEnrollmentMatches(
-          get(enrollmentPath).data,
+          enrollmentDoc.data,
           classId,
           courseId,
           semester
@@ -843,19 +897,24 @@ service cloud.firestore {
     }
 
     function praktikanCanReadAttendanceQr(sessionId) {
-      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      let userDoc = get(userPath(request.auth.uid));
+      let sessionDoc = get(/databases/$(database)/documents/sessions/$(sessionId));
+      let enrollmentDoc = get(
+        /databases/$(database)/documents/enrollments/$(sessionDoc.data.classId + '_' + request.auth.uid)
+      );
 
-      return exists(sessionPath)
-        && praktikanCanReadAttendanceQrData(get(sessionPath).data);
-    }
-
-    function praktikanCanReadAttendanceQrData(session) {
-      return validSessionForReference(session)
-        && session.status == 'dibuka'
-        && attendanceEnrollmentExists(
-          session.classId,
-          session.courseId,
-          session.semester
+      return isSignedIn()
+        && userDoc != null
+        && validPraktikanProfile(userDoc.data)
+        && sessionDoc != null
+        && validSessionForReference(sessionDoc.data)
+        && sessionDoc.data.status == 'dibuka'
+        && enrollmentDoc != null
+        && attendanceEnrollmentMatches(
+          enrollmentDoc.data,
+          sessionDoc.data.classId,
+          sessionDoc.data.courseId,
+          sessionDoc.data.semester
         );
     }
 
@@ -982,11 +1041,17 @@ service cloud.firestore {
         || asprakHasClassAccess(resource.data.classId)
         || asprakHasScheduleAccess(scheduleId);
 
-      allow create: if isAslab() && validSchedule(request.resource.data);
+      allow create: if (isAslab() && validSchedule(request.resource.data))
+        || scheduleRecordInAssistantScope(request.resource.data);
 
-      allow update: if isAslab() && validSchedule(request.resource.data);
+      allow update: if (isAslab() && validSchedule(request.resource.data))
+        || (
+          scheduleRecordInAssistantScope(resource.data)
+          && scheduleRecordInAssistantScope(request.resource.data)
+        );
 
-      allow delete: if isAslab();
+      allow delete: if isAslab()
+        || scheduleRecordInAssistantScope(resource.data);
     }
 
     match /sessions/{sessionId} {
@@ -1019,14 +1084,21 @@ service cloud.firestore {
         )
         || asprakSessionInScope(resource.data);
 
-      allow create: if isAslab()
-        && validSession(request.resource.data)
+      allow create: if (
+          (isAslab() && validSession(request.resource.data))
+          || sessionRecordInAssistantScope(request.resource.data)
+        )
         && request.resource.data.status == 'terjadwal'
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp;
 
-      allow update: if isAslab()
-        && validSession(request.resource.data)
+      allow update: if (
+          sessionUpdateInAssistantScope(
+            resource.data,
+            request.resource.data
+          )
+          || (isAslab() && validSession(request.resource.data))
+        )
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp
         && (
@@ -1040,7 +1112,8 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if isAslab();
+      allow delete: if isAslab()
+        || assistantOwnsSession(sessionId);
     }
 
     match /laboratories/{laboratoryId} {
@@ -1146,10 +1219,7 @@ service cloud.firestore {
     }
 
     match /attendanceQrTokens/{sessionId} {
-      allow get: if (
-          isPraktikan()
-          && praktikanCanReadAttendanceQr(sessionId)
-        )
+      allow get: if praktikanCanReadAttendanceQr(sessionId)
         || assistantOwnsSession(sessionId);
 
       allow list: if false;
