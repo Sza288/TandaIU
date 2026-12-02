@@ -319,8 +319,10 @@ function valueToMillis(value: unknown): number | null {
 function hasSessionWindow(session: DocumentData, now: Date): boolean {
   const startsAt = valueToMillis(session.startsAt);
   const endsAt = valueToMillis(session.endsAt);
+  // Saat sesi sudah berstatus `dibuka` oleh Asprak, check-in diizinkan walau
+  // `startsAt` masih di masa depan, selama waktu sesi valid dan belum berakhir (`now < endsAt`).
   return startsAt !== null && endsAt !== null && endsAt > startsAt
-    && startsAt <= now.getTime() && now.getTime() < endsAt;
+    && now.getTime() < endsAt;
 }
 
 function createQrToken(database: Firestore): string {
@@ -798,7 +800,16 @@ function createFirestoreBackend(
           );
         }
         if (!hasSessionWindow(session, options.now())) {
-          throw new AttendanceServiceError(ATTENDANCE_SESSION_NOT_OPEN_REASON);
+          const startsAtMs = valueToMillis(session.startsAt);
+          const endsAtMs = valueToMillis(session.endsAt);
+          if (startsAtMs === null || endsAtMs === null || endsAtMs <= startsAtMs) {
+            throw new AttendanceServiceError(
+              'Presensi tidak bisa dilakukan karena waktu sesi praktikum tidak valid.',
+            );
+          }
+          throw new AttendanceServiceError(
+            'Waktu presensi sesi praktikum telah berakhir.',
+          );
         }
         const classId = typeof session.classId === 'string' ? session.classId : '';
         const laboratoryId = typeof session.laboratoryId === 'string' ? session.laboratoryId : '';
@@ -944,6 +955,19 @@ function createFirestoreBackend(
     if (trimmedReason.length > 300) {
       return { ok: false, reason: 'Alasan pembatalan maksimal 300 karakter.' };
     }
+    if (process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+      try {
+        const { createBackendCallable } = await import('./backendClient');
+        const callCancel = createBackendCallable<
+          { sessionId: string; attendanceId: string; reason?: string },
+          { ok: true }
+        >('cancelAttendance');
+        await callCancel({ sessionId, attendanceId, reason: trimmedReason || undefined });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: mutationErrorMessage(error, 'Pembatalan presensi ditolak.') };
+      }
+    }
     try {
       await runTransaction(database, async (transaction) => {
         const profile = await getProfile(transaction, user.uid);
@@ -979,6 +1003,19 @@ function createFirestoreBackend(
   const issueAttendanceQr = async (sessionId: string): Promise<AttendanceQrResult> => {
     const user = requireCurrentUser();
     if (!user) return { ok: false, reason: ATTENDANCE_IDENTITY_INVALID_REASON };
+    if (process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+      try {
+        const { createBackendCallable } = await import('./backendClient');
+        const callIssue = createBackendCallable<
+          { sessionId: string },
+          { ok: true; qrPayload: string; expiresAt: string }
+        >('issueAttendanceQr');
+        const response = await callIssue({ sessionId });
+        return { ok: true, qrPayload: response.qrPayload, expiresAt: response.expiresAt };
+      } catch (error) {
+        return { ok: false, reason: mutationErrorMessage(error, 'QR tidak dapat diterbitkan. Silakan coba lagi.') };
+      }
+    }
     const token = createQrToken(database);
     const expiresAt = Timestamp.fromDate(new Date(options.now().getTime() + QR_TTL_MILLISECONDS));
     try {
@@ -1018,6 +1055,19 @@ function createFirestoreBackend(
   const revokeAttendanceQr = async (sessionId: string): Promise<MutationResult> => {
     const user = requireCurrentUser();
     if (!user) return { ok: false, reason: ATTENDANCE_IDENTITY_INVALID_REASON };
+    if (process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+      try {
+        const { createBackendCallable } = await import('./backendClient');
+        const callRevoke = createBackendCallable<
+          { sessionId: string },
+          { ok: true; revoked?: boolean }
+        >('revokeAttendanceQr');
+        await callRevoke({ sessionId });
+        return { ok: true };
+      } catch (error) {
+        return { ok: false, reason: mutationErrorMessage(error, 'QR tidak dapat dicabut.') };
+      }
+    }
     try {
       await runTransaction(database, async (transaction) => {
         const profile = await getProfile(transaction, user.uid);
@@ -1061,8 +1111,20 @@ function createFirestoreBackend(
         const sessionSnapshot = await transaction.get(doc(database, 'sessions', sessionId));
         if (!sessionSnapshot.exists()) throw new AttendanceServiceError('Sesi tidak ditemukan.');
         const session = sessionSnapshot.data();
-        if (session.status !== 'dibuka' || !hasSessionWindow(session, options.now())) {
+        if (session.status !== 'dibuka') {
           throw new AttendanceServiceError(ATTENDANCE_SESSION_NOT_OPEN_REASON);
+        }
+        if (!hasSessionWindow(session, options.now())) {
+          const qrStartsAtMs = valueToMillis(session.startsAt);
+          const qrEndsAtMs = valueToMillis(session.endsAt);
+          if (qrStartsAtMs === null || qrEndsAtMs === null || qrEndsAtMs <= qrStartsAtMs) {
+            throw new AttendanceServiceError(
+              'Presensi tidak bisa dilakukan karena waktu sesi praktikum tidak valid.',
+            );
+          }
+          throw new AttendanceServiceError(
+            'Waktu presensi sesi praktikum telah berakhir.',
+          );
         }
         const classId = typeof session.classId === 'string' ? session.classId : '';
         const enrollment = await transaction.get(

@@ -227,9 +227,30 @@ function resolveLecturer(lecturerId: LecturerId, lecturer: string): string {
   return selected.name;
 }
 
+async function isAslabActor(
+  user: NonNullable<typeof auth.currentUser>,
+): Promise<boolean> {
+  try {
+    const token = await user.getIdTokenResult();
+    if (token?.claims?.role === 'aslab') return true;
+    if (token?.claims?.assistantSemesterParity) return false;
+  } catch {
+    // fallback to profile doc
+  }
+  try {
+    const userSnap = await getDoc(doc(db, 'users', user.uid));
+    return Boolean(userSnap && typeof userSnap.exists === 'function' && userSnap.exists() && userSnap.data()?.role === 'aslab');
+  } catch {
+    return false;
+  }
+}
+
 async function getClassForSession(classId: string): Promise<ClassDoc | null> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Akun Asprak tidak valid.');
+  if (!user) throw new Error('Akun tidak valid.');
+  if (await isAslabActor(user)) {
+    return getClassById(classId);
+  }
   const token = await user.getIdTokenResult();
   const parity = token.claims.assistantSemesterParity;
   if (parity !== 'ganjil' && parity !== 'genap') {
@@ -265,10 +286,12 @@ async function resolveSessionClass(
   if (!course || course.semester !== selected.semester) {
     throw new Error("Semester kelas tidak sesuai dengan data mata kuliah.");
   }
-  const currentUid = auth.currentUser?.uid;
+  const currentUser = auth.currentUser;
+  const currentUid = currentUser?.uid;
+  const aslab = currentUser ? await isAslabActor(currentUser) : false;
   if (
     !currentUid ||
-    selected.assistantUid !== currentUid ||
+    (!aslab && selected.assistantUid !== currentUid) ||
     !selected.semester
   ) {
     throw new Error(
@@ -282,16 +305,18 @@ async function buildOwnedClassInput(input: ClassInput): Promise<ClassInput> {
   const user = auth.currentUser;
   const course = courses.find((item) => item.id === input.courseId);
   if (!user || !course)
-    throw new Error("Akun Asprak atau mata kuliah tidak valid.");
-  const token = await user.getIdTokenResult();
-  const parity = token.claims.assistantSemesterParity;
-  if (
-    (course.semester % 2 === 1 && parity !== "ganjil") ||
-    (course.semester % 2 === 0 && parity !== "genap")
-  ) {
-    throw new Error(
-      "Mata kuliah berada di luar semester tanggung jawab akun ini.",
-    );
+    throw new Error("Akun atau mata kuliah tidak valid.");
+  if (!(await isAslabActor(user))) {
+    const token = await user.getIdTokenResult();
+    const parity = token.claims.assistantSemesterParity;
+    if (
+      (course.semester % 2 === 1 && parity !== "ganjil") ||
+      (course.semester % 2 === 0 && parity !== "genap")
+    ) {
+      throw new Error(
+        "Mata kuliah berada di luar semester tanggung jawab akun ini.",
+      );
+    }
   }
   return {
     ...input,
@@ -371,9 +396,10 @@ export async function updateClass(
   return runFirestore(async () => {
     const current = await getClassById(id);
     const ownedInput = await buildOwnedClassInput(input);
+    const aslab = auth.currentUser ? await isAslabActor(auth.currentUser) : false;
     if (
       !current ||
-      current.assistantUid !== auth.currentUser?.uid ||
+      (!aslab && current.assistantUid !== auth.currentUser?.uid) ||
       current.semester !== ownedInput.semester
     ) {
       throw new Error(
@@ -412,10 +438,11 @@ export async function createSchedule(
   validateScheduleInput(input);
   return runFirestore(async () => {
     const classDoc = await getClassById(input.classId);
+    const aslab = auth.currentUser ? await isAslabActor(auth.currentUser) : false;
     if (
       !classDoc ||
       classDoc.courseId !== input.courseId ||
-      classDoc.assistantUid !== auth.currentUser?.uid ||
+      (!aslab && classDoc.assistantUid !== auth.currentUser?.uid) ||
       !classDoc.semesterParity
     ) {
       throw new Error(
@@ -444,10 +471,11 @@ export async function updateSchedule(
   validateScheduleInput(input);
   return runFirestore(async () => {
     const classDoc = await getClassById(input.classId);
+    const aslab = auth.currentUser ? await isAslabActor(auth.currentUser) : false;
     if (
       !classDoc ||
       classDoc.courseId !== input.courseId ||
-      classDoc.assistantUid !== auth.currentUser?.uid ||
+      (!aslab && classDoc.assistantUid !== auth.currentUser?.uid) ||
       !classDoc.semesterParity
     ) {
       throw new Error(
@@ -734,7 +762,16 @@ export async function getScheduleById(id: string): Promise<ScheduleDoc | null> {
 
 export async function getAllSchedules(): Promise<ScheduleDoc[]> {
   const user = auth.currentUser;
-  if (!user) throw new Error('Akun Asprak tidak valid.');
+  if (!user) throw new Error('Akun tidak valid.');
+  if (await isAslabActor(user)) {
+    return runFirestore(async () => {
+      const snapshot = await getDocs(collection(db, COLLECTIONS.schedules));
+      return snapshot.docs.map((document) => ({
+        id: document.id,
+        ...(document.data() as Omit<ScheduleDoc, "id">),
+      }));
+    });
+  }
   const token = await user.getIdTokenResult();
   const parity = token.claims.assistantSemesterParity;
   if (parity !== 'ganjil' && parity !== 'genap') {

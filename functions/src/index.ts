@@ -4,6 +4,7 @@ import { getFirestore, FieldValue, Timestamp, type DocumentData, type Transactio
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { getSessionTimeFailure } from './sessionWindow.js';
+import { canManageSessionInTransaction, createActor } from './payments/access.js';
 import {
   createFineIfLateInTransaction,
   evaluateAttendanceLateness,
@@ -456,10 +457,6 @@ export const submitQrAttendance = onCall(async (request) => {
 export const issueAttendanceQr = onCall(async (request) => {
   if (!request.auth) reject('unauthenticated', 'Autentikasi diperlukan.');
   const uid = request.auth.uid;
-  const assistantSemesterParity = request.auth.token.assistantSemesterParity;
-  if (!isValidSemesterParity(assistantSemesterParity)) {
-    reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-  }
   const data = getCallableData(request.data);
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   if (!sessionId || sessionId.includes('/')) reject('invalid-argument', 'Identitas sesi tidak valid.');
@@ -472,8 +469,11 @@ export const issueAttendanceQr = onCall(async (request) => {
   const qrRef = db.doc(`attendanceQrTokens/${sessionId}`);
   await db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists
-      || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+    if (!profileSnapshot.exists) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang dapat menerbitkan QR presensi.');
+    }
+    const actor = createActor(uid, profileSnapshot.data(), request.auth?.token);
+    if (!actor || !['asisten', 'asprak', 'aslab'].includes(actor.role)) {
       reject('permission-denied', 'Hanya asisten atau asprak yang dapat menerbitkan QR presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
@@ -481,9 +481,7 @@ export const issueAttendanceQr = onCall(async (request) => {
       reject('not-found', 'Sesi tidak ditemukan.', { reasonCode: 'SESSION_NOT_FOUND' });
     }
     const session = sessionSnapshot.data();
-    if (session?.assistantUid !== uid
-      || !isValidSemesterParity(session?.semesterParity)
-      || session?.semesterParity !== assistantSemesterParity) {
+    if (!session || !(await canManageSessionInTransaction(transaction, db, actor, session))) {
       reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
     }
     await assertSessionMatchesClass(transaction, session);
@@ -511,10 +509,6 @@ export const issueAttendanceQr = onCall(async (request) => {
 export const revokeAttendanceQr = onCall(async (request) => {
   if (!request.auth) reject('unauthenticated', 'Autentikasi diperlukan.');
   const uid = request.auth.uid;
-  const assistantSemesterParity = request.auth.token.assistantSemesterParity;
-  if (!isValidSemesterParity(assistantSemesterParity)) {
-    reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-  }
   const data = getCallableData(request.data);
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   if (!sessionId || sessionId.includes('/')) reject('invalid-argument', 'Identitas sesi tidak valid.');
@@ -524,8 +518,11 @@ export const revokeAttendanceQr = onCall(async (request) => {
   const qrRef = db.doc(`attendanceQrTokens/${sessionId}`);
   return db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists
-      || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+    if (!profileSnapshot.exists) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang dapat mencabut QR presensi.');
+    }
+    const actor = createActor(uid, profileSnapshot.data(), request.auth?.token);
+    if (!actor || !['asisten', 'asprak', 'aslab'].includes(actor.role)) {
       reject('permission-denied', 'Hanya asisten atau asprak yang dapat mencabut QR presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
@@ -533,9 +530,7 @@ export const revokeAttendanceQr = onCall(async (request) => {
       reject('not-found', 'Sesi tidak ditemukan.', { reasonCode: 'SESSION_NOT_FOUND' });
     }
     const session = sessionSnapshot.data();
-    if (session?.assistantUid !== uid
-      || !isValidSemesterParity(session?.semesterParity)
-      || session?.semesterParity !== assistantSemesterParity) {
+    if (!session || !(await canManageSessionInTransaction(transaction, db, actor, session))) {
       reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
     }
     await assertSessionMatchesClass(transaction, session);
@@ -556,10 +551,6 @@ export const cancelAttendance = onCall(async (request) => {
     reject('unauthenticated', 'Autentikasi diperlukan.');
   }
   const uid = request.auth.uid;
-  const assistantSemesterParity = request.auth.token.assistantSemesterParity;
-  if (!isValidSemesterParity(assistantSemesterParity)) {
-    reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-  }
   const data = getCallableData(request.data);
   const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
   const attendanceId = typeof data.attendanceId === 'string' ? data.attendanceId.trim() : '';
@@ -579,7 +570,11 @@ export const cancelAttendance = onCall(async (request) => {
   const attendanceRef = db.doc(`attendances/${attendanceId}`);
   await db.runTransaction(async (transaction) => {
     const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists || !['asisten', 'assistant', 'asprak'].includes(profileSnapshot.data()?.role)) {
+    if (!profileSnapshot.exists) {
+      reject('permission-denied', 'Hanya asisten atau asprak yang berwenang dapat membatalkan presensi.');
+    }
+    const actor = createActor(uid, profileSnapshot.data(), request.auth?.token);
+    if (!actor || !['asisten', 'asprak', 'aslab'].includes(actor.role)) {
       reject('permission-denied', 'Hanya asisten atau asprak yang berwenang dapat membatalkan presensi.');
     }
     const sessionSnapshot = await transaction.get(sessionRef);
@@ -587,9 +582,7 @@ export const cancelAttendance = onCall(async (request) => {
       reject('not-found', 'Sesi tidak ditemukan.', { reasonCode: 'SESSION_NOT_FOUND' });
     }
     const session = sessionSnapshot.data();
-    if (session?.assistantUid !== uid
-      || !isValidSemesterParity(session?.semesterParity)
-      || session.semesterParity !== assistantSemesterParity) {
+    if (!session || !(await canManageSessionInTransaction(transaction, db, actor, session))) {
       reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
     }
     await assertSessionMatchesClass(transaction, session);

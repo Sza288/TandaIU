@@ -85,13 +85,13 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
   const [resolvedKey, setResolvedKey] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const loading = canQuery && resolvedKey !== filterKey;
+  const loading = (Boolean(asprakUid) && asprakScope.loading) || (canQuery && resolvedKey !== filterKey);
   const error = assignmentMissing
     ? 'Penugasan semester akun Asprak belum dikonfigurasi.'
     : asprakScope.error
       ? asprakScope.error
-      : noQueryPossible
-        ? null
+      : noQueryPossible && !asprakScope.loading
+        ? 'Akun Asprak belum memiliki penugasan kelas atau jadwal aktif. Hubungi Aslab untuk penugasan.'
         : resolvedKey === filterKey ? errorState : null;
 
   useEffect(() => {

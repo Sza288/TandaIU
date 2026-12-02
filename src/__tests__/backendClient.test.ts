@@ -4,6 +4,7 @@ import {
   invokeBackend,
   resolveBackendBaseUrl,
 } from '../services/backendClient';
+import { mapSessionError } from '../services/sessionControlService';
 
 jest.mock('firebase/functions', () => ({
   httpsCallable: jest.fn(() => jest.fn().mockResolvedValue({ data: { ok: true, via: 'functions' } })),
@@ -157,5 +158,65 @@ describe('backendClient transport adapter', () => {
         getIdToken: jest.fn().mockResolvedValue(null),
       }),
     ).rejects.toMatchObject({ code: 'functions/unauthenticated' });
+  });
+
+  it('maps HTTP 404 endpoint vs session-not-found distinctly in backendClient and mapSessionError', async () => {
+    const endpoint404Fetch = jest.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: 'not-found', message: 'Endpoint tidak ditemukan.' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await expect(
+      invokeBackend('openSession', { sessionId: 's1' }, {
+        baseUrl: 'http://127.0.0.1:8787',
+        fetchImpl: endpoint404Fetch as unknown as typeof fetch,
+        getIdToken: jest.fn().mockResolvedValue('tok'),
+      }),
+    ).rejects.toMatchObject({
+      code: 'functions/not-found',
+      message: 'Endpoint tidak ditemukan.',
+    });
+
+    const session404Fetch = jest.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ error: { code: 'not-found', message: 'Sesi tidak ditemukan.' } }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+    await expect(
+      invokeBackend('openSession', { sessionId: 's-missing' }, {
+        baseUrl: 'http://127.0.0.1:8787',
+        fetchImpl: session404Fetch as unknown as typeof fetch,
+        getIdToken: jest.fn().mockResolvedValue('tok'),
+      }),
+    ).rejects.toMatchObject({
+      code: 'functions/not-found',
+      message: 'Sesi tidak ditemukan.',
+    });
+
+    expect(
+      mapSessionError(
+        new BackendClientError('functions/not-found', 'Endpoint tidak ditemukan.'),
+        'Fallback',
+      ),
+    ).toBe('Layanan buka sesi tidak ditemukan di server. Hubungi admin.');
+
+    expect(
+      mapSessionError(
+        new BackendClientError('functions/not-found', 'Sesi tidak ditemukan.'),
+        'Fallback',
+      ),
+    ).toBe('Sesi tidak ditemukan.');
+
+    expect(
+      mapSessionError(new BackendClientError('functions/permission-denied', 'Denied'), 'Fallback'),
+    ).toBe('Anda tidak memiliki kewenangan terhadap sesi ini.');
+    expect(
+      mapSessionError(new BackendClientError('functions/unauthenticated', 'Auth'), 'Fallback'),
+    ).toBe('Sesi login berakhir. Masuk kembali untuk mengelola sesi.');
+    expect(
+      mapSessionError(new BackendClientError('functions/unavailable', 'Down'), 'Fallback'),
+    ).toBe('Koneksi ke server bermasalah. Periksa internet lalu coba lagi.');
   });
 });

@@ -220,6 +220,11 @@ export default function AslabHomeScreen() {
 
         <View style={styles.iconStripRow}>
           <QuickIconAction
+            icon="settings-outline"
+            label="Kelola"
+            onPress={() => router.push('/assistant/manage' as Href)}
+          />
+          <QuickIconAction
             icon="people-outline"
             label="Distribusi"
             onPress={() => router.push('/aslab/manage/laboratory-members' as Href)}

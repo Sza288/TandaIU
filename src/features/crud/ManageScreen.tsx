@@ -203,8 +203,8 @@ export default function ManageScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
         title="Kelola Praktikum"
-        eyebrow="Peran Asisten"
-        onBack={() => goBackOr(router, '/assistant')}
+        eyebrow="Peran Aslab"
+        onBack={() => goBackOr(router, '/aslab')}
       />
 
       <ScrollView

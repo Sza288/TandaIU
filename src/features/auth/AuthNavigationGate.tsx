@@ -5,37 +5,11 @@ import ProtectedRoute from '../../components/ProtectedRoute';
 import { colors, fonts, spacing } from '../../theme';
 import { getAuthErrorMessage, signOut } from '../../services/authService';
 import { useAuthSession, useRefreshAuthSession } from './AuthSessionContext';
-import { getAuthNavigationTarget, type UserRole } from './authTypes';
+import { getAuthNavigationTarget, requiredRoles } from './authTypes';
 
 type AuthNavigationGateProps = {
   children: ReactNode;
 };
-
-function requiredRoles(pathname: string): readonly UserRole[] | undefined {
-  if (pathname === '/aslab' || pathname.startsWith('/aslab/')) {
-    return ['aslab'];
-  }
-  if (
-    pathname === '/assistant/manage/enrollments'
-    || pathname === '/assistant/manage/laboratory-form'
-  ) {
-    return ['aslab'];
-  }
-  if (
-    pathname === '/schedule'
-    || pathname.startsWith('/schedule/')
-    || pathname === '/maps'
-  ) {
-    return ['asisten', 'asprak', 'praktikan'];
-  }
-  if (pathname === '/assistant' || pathname.startsWith('/assistant/')) {
-    return ['asisten', 'asprak'];
-  }
-  if (pathname === '/praktikan' || pathname.startsWith('/praktikan/')) {
-    return ['praktikan'];
-  }
-  return undefined;
-}
 
 export default function AuthNavigationGate({ children }: AuthNavigationGateProps) {
   const pathname = usePathname();

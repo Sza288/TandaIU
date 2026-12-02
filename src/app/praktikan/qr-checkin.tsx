@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useSessions } from '../../hooks/useSessions';
 import { submitQrAttendance, validateAttendanceQr } from '../../services/attendanceService';
@@ -24,6 +24,7 @@ export default function PractikanQrCheckinScreen() {
   const [alreadyRecorded, setAlreadyRecorded] = useState(false);
 
   useEffect(() => {
+    if (Platform.OS === 'web') return;
     if (auth?.status !== 'authenticated' || auth.profile.role !== 'praktikan' || done || lock.current) return;
     lock.current = true;
     let active = true;
@@ -61,6 +62,32 @@ export default function PractikanQrCheckinScreen() {
   }, [auth, done, qrPayload, session?.practicumName, sessionId]);
 
   const retry = () => { lock.current = false; setDone(false); setMessage('Memproses presensi...'); };
+
+  if (Platform.OS === 'web') {
+    const queryParts = [
+      sessionId ? `sessionId=${encodeURIComponent(sessionId)}` : '',
+      token ? `token=${encodeURIComponent(token)}` : '',
+    ].filter(Boolean).join('&');
+    const appSchemeUrl = `presensipraktikum://praktikan/qr-checkin${queryParts ? `?${queryParts}` : ''}`;
+    return (
+      <SafeAreaView style={styles.page}>
+        <View style={styles.card}>
+          <Text style={styles.title}>Buka di aplikasi TandaIU</Text>
+          <Text style={styles.copy}>
+            Presensi QR hanya dapat diproses melalui aplikasi Android TandaIU agar lokasi dan kamera terverifikasi.
+          </Text>
+          <Pressable
+            style={styles.button}
+            onPress={() => void Linking.openURL(appSchemeUrl)}
+            accessibilityRole="button"
+          >
+            <Text style={styles.buttonText}>Buka Aplikasi TandaIU</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return <SafeAreaView style={styles.page}><View style={styles.card}>
     {!done ? <ActivityIndicator color={colors.primary} /> : null}
     <Text style={styles.title}>{success ? 'Presensi berhasil' : alreadyRecorded ? 'Presensi sudah tercatat' : done ? 'Presensi belum tercatat' : 'Memproses presensi...'}</Text>

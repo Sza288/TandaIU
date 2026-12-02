@@ -940,20 +940,17 @@ service cloud.firestore {
         || praktikanEnrolledInClass(classId)
         || asprakHasClassAccess(classId);
 
-      allow create: if validClass(request.resource.data)
-        && isAssistant()
-        && request.resource.data.assistantUid == request.auth.uid
-        && semesterMatchesAssignment(request.resource.data.semester);
+      allow create: if isAslab()
+        && validClass(request.resource.data);
 
-      allow update: if assistantOwnsClass(classId)
+      allow update: if isAslab()
         && validClass(request.resource.data)
-        && request.resource.data.assistantUid == resource.data.assistantUid
         && request.resource.data.semester == resource.data.semester
         && request.resource.data.semesterParity == resource.data.semesterParity
         && request.resource.data.courseId == resource.data.courseId
         && request.resource.data.createdAt == resource.data.createdAt;
 
-      allow delete: if assistantOwnsClass(classId);
+      allow delete: if isAslab();
     }
 
     match /schedules/{scheduleId} {
@@ -985,12 +982,11 @@ service cloud.firestore {
         || asprakHasClassAccess(resource.data.classId)
         || asprakHasScheduleAccess(scheduleId);
 
-      allow create: if scheduleRecordInAssistantScope(request.resource.data);
+      allow create: if isAslab() && validSchedule(request.resource.data);
 
-      allow update: if scheduleRecordInAssistantScope(resource.data)
-        && scheduleRecordInAssistantScope(request.resource.data);
+      allow update: if isAslab() && validSchedule(request.resource.data);
 
-      allow delete: if scheduleRecordInAssistantScope(resource.data);
+      allow delete: if isAslab();
     }
 
     match /sessions/{sessionId} {
@@ -1023,15 +1019,14 @@ service cloud.firestore {
         )
         || asprakSessionInScope(resource.data);
 
-      allow create: if sessionRecordInAssistantScope(request.resource.data)
+      allow create: if isAslab()
+        && validSession(request.resource.data)
         && request.resource.data.status == 'terjadwal'
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp;
 
-      allow update: if sessionUpdateInAssistantScope(
-          resource.data,
-          request.resource.data
-        )
+      allow update: if isAslab()
+        && validSession(request.resource.data)
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp
         && (
@@ -1045,7 +1040,7 @@ service cloud.firestore {
           )
         );
 
-      allow delete: if assistantOwnsSession(sessionId);
+      allow delete: if isAslab();
     }
 
     match /laboratories/{laboratoryId} {

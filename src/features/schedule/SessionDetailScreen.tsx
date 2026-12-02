@@ -1127,7 +1127,7 @@ export default function SessionDetailScreen() {
                 <Text style={styles.qrScanButtonText}>Scan QR Asprak</Text>
               </Pressable>
             ) : null}
-            {isAssistant && effectiveStatus === 'terjadwal' ? (
+            {profile?.role === 'aslab' && effectiveStatus === 'terjadwal' ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="Pindah Jadwal Sesi"

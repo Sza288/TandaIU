@@ -18,7 +18,26 @@
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "com.nabilakaylarafa.presensipraktikum"
+      "package": "com.nabilakaylarafa.presensipraktikum",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [
+            {
+              "scheme": "https",
+              "host": "presensi-praktikum-80d68.web.app",
+              "pathPrefix": "/praktikan/attendance"
+            },
+            {
+              "scheme": "https",
+              "host": "presensi-praktikum-80d68.web.app",
+              "pathPrefix": "/praktikan/qr-checkin"
+            }
+          ],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ]
     },
     "web": {
       "output": "single",
