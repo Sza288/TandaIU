@@ -365,6 +365,15 @@ function mapAttendance(id: string, data: DocumentData): AttendanceRecord {
       data.attendanceMethod === 'qr' || data.attendanceMethod === 'location'
         ? data.attendanceMethod
         : undefined,
+    lateStatus:
+      data.lateStatus === 'terlambat' || data.lateStatus === 'tepat_waktu'
+        ? data.lateStatus
+        : undefined,
+    graceDeadlineAt: data.graceDeadlineAt ? firestoreDateToIso(data.graceDeadlineAt) : undefined,
+    lateMinutes:
+      typeof data.lateMinutes === 'number' && Number.isFinite(data.lateMinutes) && data.lateMinutes >= 0
+        ? Math.floor(data.lateMinutes)
+        : undefined,
     excuseReason,
     latitude: typeof data.latitude === 'number' ? data.latitude : undefined,
     longitude: typeof data.longitude === 'number' ? data.longitude : undefined,
@@ -877,13 +886,45 @@ function createFirestoreBackend(
         };
         transaction.set(attendanceRef, attendanceData);
         return {
-          ok: true,
+          ok: true as const,
           distanceMeters: distance.distanceMeters,
           radiusMeters: distance.radiusMeters,
           latitude: location.latitude,
           longitude: location.longitude,
           accuracyMeters: location.accuracyMeters,
         };
+      }).then(async (result): Promise<MutationResult> => {
+        if (!result.ok) return result;
+        if (!process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+          return { ...result, lateEvaluationPending: true };
+        }
+        // S4-SRS-18/19: evaluasi keterlambatan & pembuatan denda hanya di backend.
+        // Client hanya mengirim sessionId; nominal dan status ditentukan penuh oleh backend.
+        try {
+          const { createBackendCallable } = await import('./backendClient');
+          const callEvaluateLate = createBackendCallable<
+            { sessionId: string },
+            {
+              lateStatus?: 'tepat_waktu' | 'terlambat';
+              graceDeadlineAt?: string;
+              lateMinutes?: number;
+              fineCreated?: boolean;
+              fineId?: string | null;
+            }
+          >('createFineIfLate');
+          const evalData = await callEvaluateLate({ sessionId });
+          return {
+            ...result,
+            ...(evalData?.lateStatus ? { lateStatus: evalData.lateStatus } : {}),
+            ...(evalData?.graceDeadlineAt ? { graceDeadlineAt: evalData.graceDeadlineAt } : {}),
+            ...(typeof evalData?.lateMinutes === 'number' ? { lateMinutes: evalData.lateMinutes } : {}),
+            ...(typeof evalData?.fineCreated === 'boolean' ? { fineCreated: evalData.fineCreated } : {}),
+            ...(evalData?.fineId !== undefined ? { fineId: evalData.fineId } : {}),
+          };
+        } catch {
+          // Kegagalan evaluasi denda tidak boleh menggagalkan presensi yang sudah tercatat.
+          return { ...result, lateEvaluationPending: true };
+        }
       });
     } catch (error) {
       return { ok: false, reason: mutationErrorMessage(error, 'Presensi ditolak. Silakan coba lagi.') };
