@@ -12,7 +12,7 @@ type Props = {
   onBack?: () => void;
 };
 
-export default function RoleScreenHeader({ title, eyebrow, subtitle, onBack }: Props) {
+export default function RoleScreenHeader({ title, subtitle, onBack }: Props) {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -58,7 +58,6 @@ export default function RoleScreenHeader({ title, eyebrow, subtitle, onBack }: P
       </View>
 
       <View style={styles.heading}>
-        {eyebrow ? <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text> : null}
         <Text style={styles.title}>{title}</Text>
         {subtitle ? (
           <Text style={styles.subtitle} numberOfLines={2}>

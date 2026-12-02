@@ -152,7 +152,7 @@ const FIREBASE_NOT_CONFIGURED_MESSAGE =
 export const ATTENDANCE_IDENTITY_INVALID_REASON =
   'Identitas tidak valid. Masuk kembali dengan akun praktikan yang terdaftar.';
 export const ATTENDANCE_SESSION_NOT_OPEN_REASON =
-  'Presensi hanya tersedia saat sesi dibuka.';
+  'Presensi sedang tidak tersedia.';
 export const ATTENDANCE_ALREADY_CHECKED_IN_REASON =
   'Kamu sudah melakukan presensi pada sesi ini.';
 export const ATTENDANCE_ENROLLMENT_UNVERIFIED_REASON =
