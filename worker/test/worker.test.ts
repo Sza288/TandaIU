@@ -945,6 +945,50 @@ describe('Cloudflare Worker full payment flow, webhook, notifications, and secur
     assert.equal(db.read('sessions/s1')?.status, 'dibuka');
     assert.ok(fcmSent.includes('session_opened'));
 
+    const issueQrRes = await handleWorkerRequest(
+      new Request('http://127.0.0.1:8787/api/sessions/qr/issue', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${asprakToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 's1' }),
+      }),
+      env,
+      { db, fetchImpl, fcmSender },
+    );
+    assert.equal(issueQrRes.status, 200);
+    const issueQrBody = (await issueQrRes.json()) as { ok: boolean; qrPayload: string; expiresAt: string };
+    assert.equal(issueQrBody.ok, true);
+    assert.ok(issueQrBody.qrPayload.startsWith('TANDAIU-ATTENDANCE:1:'));
+
+    const revokeQrRes = await handleWorkerRequest(
+      new Request('http://127.0.0.1:8787/api/sessions/qr/revoke', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${asprakToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 's1' }),
+      }),
+      env,
+      { db, fetchImpl, fcmSender },
+    );
+    assert.equal(revokeQrRes.status, 200);
+    const revokeQrBody = (await revokeQrRes.json()) as { ok: boolean; revoked: boolean };
+    assert.equal(revokeQrBody.revoked, true);
+
+    db.seed('attendances/s1_u-cancel', {
+      sessionId: 's1',
+      praktikanId: 'u-cancel',
+      status: 'hadir',
+    });
+    const cancelRes = await handleWorkerRequest(
+      new Request('http://127.0.0.1:8787/api/attendances/cancel', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${asprakToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 's1', attendanceId: 's1_u-cancel', reason: 'duplikat' }),
+      }),
+      env,
+      { db, fetchImpl, fcmSender },
+    );
+    assert.equal(cancelRes.status, 200);
+    assert.equal(db.read('attendances/s1_u-cancel')?.status, 'dibatalkan');
+
     db.seed('permits/s1_u-fajar', {
       sessionId: 's1',
       studentId: 'u-fajar',

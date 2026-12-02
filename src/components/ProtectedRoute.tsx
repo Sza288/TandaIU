@@ -3,6 +3,7 @@ import { useEffect, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuthSession } from '../features/auth/AuthSessionContext';
 import {
+  getDashboardPath,
   getGuardDecision,
   type AuthSessionState,
   type UserRole,
@@ -45,7 +46,7 @@ function ProtectedRouteContent({
     } else if (decision === 'error') {
       router.replace('/auth/login');
     } else if (decision === 'forbidden' && profile) {
-      router.replace(profile.role === 'asisten' ? '/assistant' : '/praktikan');
+      router.replace(getDashboardPath(profile.role) as never);
     }
   }, [decision, profile]);
 

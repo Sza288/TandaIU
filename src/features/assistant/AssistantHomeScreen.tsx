@@ -73,7 +73,6 @@ export default function AssistantHomeScreen() {
   const goToRekap = () => router.push('/assistant/rekap');
   const goToPermits = () => router.push('/assistant/permits');
   const goToReviews = () => router.push('/assistant/reviews');
-  const goToKelola = () => router.push('/assistant/manage');
   const goToMaps = () => router.push('/maps');
 
   return (
@@ -110,7 +109,6 @@ export default function AssistantHomeScreen() {
           <QuickIcon icon="document-text-outline" label="Izin" onPress={goToPermits} />
           <QuickIcon icon="stats-chart-outline" label="Rekap" onPress={goToRekap} />
           <QuickIcon icon="chatbubbles-outline" label="Ulasan" onPress={goToReviews} />
-          <QuickIcon icon="settings-outline" label="Kelola" onPress={goToKelola} />
           <QuickIcon icon="map-outline" label="Maps" onPress={goToMaps} />
         </ScrollView>
 

@@ -57,11 +57,13 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
   const profile = authSession?.status === "authenticated" ? authSession.profile : null;
   const assistant = profile?.role === "asisten" ? profile : null;
   const asprak = profile?.role === "asprak" ? profile : null;
+  const aslab = profile?.role === "aslab" ? profile : null;
   const praktikan = profile?.role === "praktikan" ? profile : null;
   const asprakScope = useAsprakAccess();
   const assistantUid = assistant?.uid ?? "";
   const praktikanUid = praktikan?.uid ?? "";
   const asprakUid = asprak?.uid ?? "";
+  const aslabUid = aslab?.uid ?? "";
   const asprakClassIds = useMemo(
     () => (asprakUid ? asprakScope.classIds : []),
     [asprakScope.classIds, asprakUid],
@@ -72,7 +74,7 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
   );
   const assistantSemesterParity = assistant?.assistantSemesterParity;
   const assignmentMissing = Boolean(assistant && !assistantSemesterParity);
-  const filterKey = `${classId ?? ""}::${assistantUid}::${assistantSemesterParity ?? ""}::${praktikanUid}::${asprakUid}::${classIdsKey}::${asprakClassIds.join("|")}::${asprakScheduleIds.join("|")}`;
+  const filterKey = `${classId ?? ""}::${assistantUid}::${assistantSemesterParity ?? ""}::${aslabUid}::${praktikanUid}::${asprakUid}::${classIdsKey}::${asprakClassIds.join("|")}::${asprakScheduleIds.join("|")}`;
 
   const [data, setData] = useState<ScheduleDoc[]>([]);
   const [errorState, setErrorState] = useState<string | null>(null);
@@ -91,7 +93,7 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
   const canQuery = Boolean(
     !assignmentMissing
     && !noQueryPossible
-    && (assistantUid || asprakUid || praktikanUid || classId),
+    && (aslabUid || assistantUid || asprakUid || praktikanUid || classId),
   );
   const loading = canQuery && resolvedKey !== filterKey;
   const error = assignmentMissing
@@ -106,7 +108,13 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
     if (!canQuery) return undefined;
 
     const queries = [];
-    if (assistantUid) {
+    if (aslabUid) {
+      queries.push(
+        classId
+          ? query(collection(db, COLLECTIONS.schedules), where("classId", "==", classId))
+          : query(collection(db, COLLECTIONS.schedules)),
+      );
+    } else if (assistantUid) {
       const constraints = [
         where("assistantUid", "==", assistantUid),
         where("semesterParity", "==", assistantSemesterParity),
@@ -176,6 +184,7 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
     return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [
     allowedClassIds,
+    aslabUid,
     asprakClassIds,
     asprakScheduleIds,
     asprakUid,

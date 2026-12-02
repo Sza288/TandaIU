@@ -1,7 +1,13 @@
 import { verifyFirebaseIdToken } from './auth/firebaseJwt.js';
 import { handleSyncAsprakAccess } from './domain/asprakAccess.js';
 import { handleReviewPermitDecision } from './domain/reviewPermitDecision.js';
-import { handleCloseSession, handleOpenSession } from './domain/sessionControl.js';
+import {
+  handleCancelAttendance,
+  handleCloseSession,
+  handleIssueAttendanceQr,
+  handleOpenSession,
+  handleRevokeAttendanceQr,
+} from './domain/sessionControl.js';
 import {
   assertSafeEnvironment,
   isEmulatorMode,
@@ -194,6 +200,21 @@ export async function handleWorkerRequest(
 
     if (pathname === '/api/sessions/close') {
       const data = await handleCloseSession(auth, body, db);
+      return jsonResponse(200, data, corsHeaders);
+    }
+
+    if (pathname === '/api/sessions/qr/issue') {
+      const data = await handleIssueAttendanceQr(auth, body, db);
+      return jsonResponse(200, data, corsHeaders);
+    }
+
+    if (pathname === '/api/sessions/qr/revoke') {
+      const data = await handleRevokeAttendanceQr(auth, body, db);
+      return jsonResponse(200, data, corsHeaders);
+    }
+
+    if (pathname === '/api/attendances/cancel') {
+      const data = await handleCancelAttendance(auth, body, db);
       return jsonResponse(200, data, corsHeaders);
     }
 

@@ -217,7 +217,7 @@ export default function ScheduleDetailScreen() {
                       role={role}
                       sessions={sessions}
                     />
-                    {role === 'asisten' && getEffectiveSessionStatus(session, now) === 'terjadwal' ? (
+                    {role === 'aslab' && getEffectiveSessionStatus(session, now) === 'terjadwal' ? (
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Pindah jadwal ${session.practicumName}`}

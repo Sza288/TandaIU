@@ -200,3 +200,121 @@ export async function handleCloseSession(
 
   return { ok: true };
 }
+
+const ATTENDANCE_QR_PREFIX = 'TANDAIU-ATTENDANCE:1:';
+const ATTENDANCE_QR_TTL_MS = 2 * 60 * 1000;
+
+function generateQrToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export async function handleIssueAttendanceQr(
+  auth: SessionControlAuth | undefined,
+  rawData: unknown,
+  db: FirestoreClient,
+  nowMs: number = Date.now(),
+): Promise<{ ok: true; qrPayload: string; expiresAt: string }> {
+  if (!auth) throw new ApiError('unauthenticated', 'Autentikasi diperlukan.');
+  const sessionId = readSessionId(rawData);
+  const token = generateQrToken();
+  const expiresAt = FirestoreTimestamp.fromMillis(nowMs + ATTENDANCE_QR_TTL_MS);
+  const issuedAt = FirestoreTimestamp.fromMillis(nowMs);
+
+  await db.runTransaction(async (tx) => {
+    const session = await authorizeSession(tx, auth.uid, auth.claims, sessionId);
+    if (session.status !== 'dibuka') {
+      throw new ApiError('failed-precondition', 'QR hanya dapat diterbitkan ketika sesi dibuka.');
+    }
+    tx.set(`attendanceQrTokens/${sessionId}`, {
+      sessionId,
+      token,
+      issuedBy: auth.uid,
+      issuedAt,
+      expiresAt,
+      revokedAt: null,
+      revokedBy: null,
+    });
+  });
+
+  return {
+    ok: true,
+    qrPayload: `${ATTENDANCE_QR_PREFIX}${token}`,
+    expiresAt: new Date(nowMs + ATTENDANCE_QR_TTL_MS).toISOString(),
+  };
+}
+
+export async function handleRevokeAttendanceQr(
+  auth: SessionControlAuth | undefined,
+  rawData: unknown,
+  db: FirestoreClient,
+  nowMs: number = Date.now(),
+): Promise<{ ok: true; revoked: boolean }> {
+  if (!auth) throw new ApiError('unauthenticated', 'Autentikasi diperlukan.');
+  const sessionId = readSessionId(rawData);
+  const now = FirestoreTimestamp.fromMillis(nowMs);
+
+  return db.runTransaction(async (tx) => {
+    await authorizeSession(tx, auth.uid, auth.claims, sessionId);
+    const qrSnapshot = await tx.get(`attendanceQrTokens/${sessionId}`);
+    if (!qrSnapshot.exists || !qrSnapshot.data || qrSnapshot.data.revokedAt != null) {
+      return { ok: true as const, revoked: false };
+    }
+    tx.update(`attendanceQrTokens/${sessionId}`, {
+      revokedAt: now,
+      revokedBy: auth.uid,
+    });
+    return { ok: true as const, revoked: true };
+  });
+}
+
+export async function handleCancelAttendance(
+  auth: SessionControlAuth | undefined,
+  rawData: unknown,
+  db: FirestoreClient,
+  nowMs: number = Date.now(),
+): Promise<{ ok: true }> {
+  if (!auth) throw new ApiError('unauthenticated', 'Autentikasi diperlukan.');
+  if (typeof rawData !== 'object' || rawData === null || Array.isArray(rawData)) {
+    throw new ApiError('invalid-argument', 'Data pembatalan tidak valid.');
+  }
+  const obj = rawData as Record<string, unknown>;
+  const sessionId = readSessionId(rawData);
+  const attendanceId = typeof obj.attendanceId === 'string' ? obj.attendanceId.trim() : '';
+  if (!attendanceId || attendanceId.includes('/')) {
+    throw new ApiError('invalid-argument', 'Data pembatalan tidak lengkap.');
+  }
+  const reason = typeof obj.reason === 'string' ? obj.reason.trim() : '';
+  if (reason.length > 300) {
+    throw new ApiError('invalid-argument', 'Alasan pembatalan maksimal 300 karakter.');
+  }
+  const now = FirestoreTimestamp.fromMillis(nowMs);
+
+  await db.runTransaction(async (tx) => {
+    await authorizeSession(tx, auth.uid, auth.claims, sessionId);
+    const attendanceSnapshot = await tx.get(`attendances/${attendanceId}`);
+    if (!attendanceSnapshot.exists || !attendanceSnapshot.data) {
+      throw new ApiError('not-found', 'Data presensi tidak ditemukan.');
+    }
+    const attendance = attendanceSnapshot.data;
+    if (attendance.sessionId !== sessionId) {
+      throw new ApiError('failed-precondition', 'Presensi tidak termasuk dalam sesi ini.');
+    }
+    if (attendance.status !== 'hadir') {
+      throw new ApiError('failed-precondition', 'Hanya presensi berhasil yang dapat dibatalkan.');
+    }
+    tx.update(`attendances/${attendanceId}`, {
+      status: 'dibatalkan',
+      cancelledAt: now,
+      cancelledBy: auth.uid,
+      cancelReason: reason || null,
+    });
+  });
+
+  return { ok: true };
+}

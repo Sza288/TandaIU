@@ -8,6 +8,7 @@ import {
   Dimensions,
   Linking,
   PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -522,6 +523,31 @@ export default function PraktikanAttendanceScreen() {
 
   const zoomPercent = Math.round((cameraZoom / 0.5) * 100);
 
+  if (Platform.OS === 'web') {
+    const appSchemeUrl = linkedSessionId
+      ? `presensipraktikum://praktikan/attendance?sessionId=${encodeURIComponent(linkedSessionId)}`
+      : 'presensipraktikum://praktikan/attendance';
+    return (
+      <SafeAreaView style={styles.webFallbackPage} edges={['top', 'left', 'right']}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <View style={styles.webFallbackCard}>
+          <Ionicons name="phone-portrait-outline" size={34} color={colors.primary} />
+          <Text style={styles.webFallbackTitle}>Buka di aplikasi TandaIU</Text>
+          <Text style={styles.webFallbackCopy}>
+            Presensi praktikum hanya dapat dilakukan di aplikasi Android TandaIU agar lokasi dan perangkat terverifikasi.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void Linking.openURL(appSchemeUrl)}
+            style={styles.webFallbackButton}
+          >
+            <Text style={styles.webFallbackButtonText}>Buka Aplikasi TandaIU</Text>
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -978,6 +1004,50 @@ export default function PraktikanAttendanceScreen() {
 }
 
 const styles = StyleSheet.create({
+  webFallbackPage: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
+    backgroundColor: colors.background,
+  },
+  webFallbackCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
+    gap: spacing.md,
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  webFallbackTitle: {
+    color: colors.primaryDeep,
+    fontFamily: fonts.heading,
+    fontSize: 20,
+    textAlign: 'center',
+  },
+  webFallbackCopy: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  webFallbackButton: {
+    minHeight: 46,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webFallbackButtonText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
