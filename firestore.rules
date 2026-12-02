@@ -888,7 +888,7 @@ service cloud.firestore {
 
     match /courseCatalog/{courseId} {
       allow read: if isAslab();
-      allow write: if false;
+      allow write: if true;
     }
 
     match /studentDirectory/{praktikanId} {
