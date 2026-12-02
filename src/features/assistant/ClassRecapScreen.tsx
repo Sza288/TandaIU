@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -17,13 +17,24 @@ import { useSessions } from '../../hooks/useSessions';
 import { useSessionsAttendance } from '../../hooks/useAttendanceRecords';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { formatDateShort, formatTimeRange } from '../../utils/format';
+import { useAuthSession } from '../auth/AuthSessionContext';
 import { getCourseName } from '../crud/crud.utils';
+import { buildAttendanceRecapCsv, buildReportFilename } from '../reporting/csvExporter';
+import ExportConfirmModal from '../reporting/ExportConfirmModal';
+import { saveAndShareExportFile } from '../reporting/fileDownload';
+import { buildAttendanceRecapPdf } from '../reporting/pdfExporter';
+import { buildMultiClassAttendanceRecap } from '../reporting/reporting.utils';
 import AssistantPageHeader from './AssistantPageHeader';
 import { buildClassRecap } from './assistant.utils';
 
 export default function ClassRecapScreen() {
+  const auth = useAuthSession();
+  const profile = auth?.status === 'authenticated' ? auth.profile : null;
   const { classId: rawClassId } = useLocalSearchParams<{ classId?: string | string[] }>();
   const classId = Array.isArray(rawClassId) ? rawClassId[0] : rawClassId;
+  const [exportFormat, setExportFormat] = useState<'csv' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
 
   const classResult = useClasses();
   const sessionResult = useSessions();
@@ -64,6 +75,71 @@ export default function ClassRecapScreen() {
     ?? sessionResult.error
     ?? enrollmentResult.error
     ?? attendanceResult.error;
+
+  const exportRows = useMemo(
+    () =>
+      classDoc
+        ? buildMultiClassAttendanceRecap({
+          sessions: classSessions,
+          attendances: attendanceResult.data,
+          enrollments: enrollmentResult.data,
+          classes: [classDoc],
+        })
+        : [],
+    [classDoc, classSessions, attendanceResult.data, enrollmentResult.data],
+  );
+
+  const exportFilename = useMemo(() => {
+    if (!exportFormat || !classDoc) return '';
+    return buildReportFilename({
+      prefix: 'Rekap_Kehadiran',
+      contextLabel: `${getCourseName(classDoc.courseId)}_Kelas_${classDoc.className}`,
+      extension: exportFormat,
+    });
+  }, [exportFormat, classDoc]);
+
+  const handleConfirmExport = async () => {
+    if (!exportFormat || !classDoc || exporting) return;
+    setExporting(true);
+    setExportMessage(null);
+    try {
+      if (exportFormat === 'csv') {
+        const csv = buildAttendanceRecapCsv(exportRows);
+        await saveAndShareExportFile({
+          filename: exportFilename,
+          mimeType: 'text/csv;charset=utf-8',
+          uti: 'public.comma-separated-values-text',
+          dialogTitle: 'Simpan Rekap Kehadiran CSV',
+          content: csv,
+        });
+      } else {
+        const pdfBytes = buildAttendanceRecapPdf(exportRows, {
+          courseLabel: getCourseName(classDoc.courseId),
+          classLabel: `Kelas ${classDoc.className}`,
+          periodLabel: 'Semua Pertemuan',
+          generatedByName: profile?.name,
+          generatedByRole: profile?.role === 'asprak' ? 'Asisten Praktikum' : 'Asisten',
+        });
+        await saveAndShareExportFile({
+          filename: exportFilename,
+          mimeType: 'application/pdf',
+          uti: 'com.adobe.pdf',
+          dialogTitle: 'Simpan Rekap Kehadiran PDF',
+          content: pdfBytes,
+        });
+      }
+      setExportFormat(null);
+      setExportMessage({ tone: 'success', text: `File ${exportFilename} berhasil dibuat.` });
+    } catch (err) {
+      setExportFormat(null);
+      setExportMessage({
+        tone: 'error',
+        text: err instanceof Error ? err.message : 'Ekspor rekap kehadiran gagal.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -161,6 +237,36 @@ export default function ClassRecapScreen() {
               <Text style={styles.cardSubtitle}>
                 Alpha hanya dihitung pada pertemuan yang sudah ditutup.
               </Text>
+              {exportMessage ? (
+                <Text
+                  style={[
+                    styles.exportFeedback,
+                    exportMessage.tone === 'success'
+                      ? styles.exportFeedbackOk
+                      : styles.exportFeedbackErr,
+                  ]}
+                >
+                  {exportMessage.text}
+                </Text>
+              ) : null}
+              <View style={styles.exportRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setExportFormat('csv')}
+                  style={styles.exportBtnSecondary}
+                >
+                  <Ionicons name="grid-outline" size={15} color={colors.primaryDark} />
+                  <Text style={styles.exportBtnSecondaryText}>Ekspor CSV</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setExportFormat('pdf')}
+                  style={styles.exportBtnPrimary}
+                >
+                  <Ionicons name="document-text-outline" size={15} color={colors.textOnPrimary} />
+                  <Text style={styles.exportBtnPrimaryText}>Ekspor PDF</Text>
+                </Pressable>
+              </View>
               {recap.students.length === 0 ? (
                 <Text style={styles.emptyText}>
                   Belum ada praktikan terdaftar pada kelas ini.
@@ -203,6 +309,16 @@ export default function ClassRecapScreen() {
           </>
         )}
       </ScrollView>
+      <ExportConfirmModal
+        visible={Boolean(exportFormat)}
+        title="Ekspor Rekap Kehadiran Kelas"
+        format={exportFormat ?? 'csv'}
+        filenamePreview={exportFilename}
+        recordCount={exportRows.length}
+        busy={exporting}
+        onCancel={() => setExportFormat(null)}
+        onConfirm={() => void handleConfirmExport()}
+      />
     </SafeAreaView>
   );
 }
@@ -412,5 +528,52 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.85,
+  },
+  exportRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: 4,
+  },
+  exportBtnSecondary: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primarySoft,
+    backgroundColor: colors.primarySofter,
+  },
+  exportBtnSecondaryText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  exportBtnPrimary: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  exportBtnPrimaryText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  exportFeedback: {
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+  exportFeedbackOk: {
+    color: colors.success,
+  },
+  exportFeedbackErr: {
+    color: colors.danger,
   },
 });
