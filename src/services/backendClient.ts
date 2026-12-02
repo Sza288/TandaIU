@@ -11,7 +11,11 @@ export type BackendCallableName =
   | 'revokeAttendanceQr'
   | 'cancelAttendance'
   | 'reviewPermitDecision'
-  | 'syncAsprakAccess';
+  | 'syncAsprakAccess'
+  | 'addStudentToSchedule'
+  | 'removeStudentFromSchedule'
+  | 'transferStudentSchedule'
+  | 'readSessionRoster';
 
 const WORKER_PATH_MAP: Record<BackendCallableName, string> = {
   createFineIfLate: '/api/fines/evaluate-late',
@@ -24,6 +28,10 @@ const WORKER_PATH_MAP: Record<BackendCallableName, string> = {
   cancelAttendance: '/api/attendances/cancel',
   reviewPermitDecision: '/api/permits/decision',
   syncAsprakAccess: '/api/asprak/sync-access',
+  addStudentToSchedule: '/api/enrollments/add',
+  removeStudentFromSchedule: '/api/enrollments/remove',
+  transferStudentSchedule: '/api/enrollments/transfer',
+  readSessionRoster: '/api/enrollments/roster',
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
