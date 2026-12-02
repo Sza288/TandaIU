@@ -3,7 +3,8 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
+  Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,11 +13,13 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenHeader from '../../components/ScreenHeader';
-import { assistantIdentity } from '../../data/assistantIdentity';
-import { useAuthSession } from '../auth/AuthSessionContext';
 import { usePermits } from '../../hooks/usePermit';
 import { useSessions } from '../../hooks/useSessions';
-import { reviewPermit, ReviewStatus } from '../../services/permitService';
+import {
+  decidePermit,
+  describeDecisionOutcome,
+} from '../../services/permitDecisionService';
+import type { PermitDecision } from '../payment/payment.types';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { PracticumSession } from '../../types';
 import { formatDateTime } from '../../utils/format';
@@ -41,11 +44,12 @@ const STATUS_BY_FILTER: Record<Exclude<FilterKey, 'all'>, PermitStatus> = {
 export default function AssistantPermitsScreen() {
   const { data: sessions } = useSessions();
   const permits = usePermits();
-  const authSession = useAuthSession();
-  const reviewerName =
-    authSession?.status === 'authenticated' ? authSession.profile.name : assistantIdentity.name;
   const [filter, setFilter] = useState<FilterKey>('pending');
   const [reviewingId, setReviewingId] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    permit: Permit;
+    status: PermitDecision;
+  } | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'error'; message: string } | null>(null);
 
   const sessionById = useMemo(
@@ -77,20 +81,18 @@ export default function AssistantPermitsScreen() {
     router.replace('/assistant');
   };
 
-  const runReview = async (permit: Permit, status: ReviewStatus) => {
+  const runReview = async (permit: Permit, status: PermitDecision) => {
     setReviewingId(permit.id);
     setFeedback(null);
     try {
-      const result = await reviewPermit(permit.id, status, reviewerName);
+      const result = await decidePermit(permit.id, status);
       if (!result.ok) {
         setFeedback({ tone: 'error', message: result.reason });
         return;
       }
       setFeedback({
         tone: 'success',
-        message: status === 'approved'
-          ? `Izin ${permit.studentName} disetujui.`
-          : `Izin ${permit.studentName} ditolak.`,
+        message: `${permit.studentName}: ${describeDecisionOutcome(result.result)}`,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Terjadi kesalahan yang tidak diketahui.';
@@ -100,19 +102,15 @@ export default function AssistantPermitsScreen() {
     }
   };
 
-  const confirmReview = (permit: Permit, status: ReviewStatus) => {
-    Alert.alert(
-      status === 'approved' ? 'Setujui pengajuan izin?' : 'Tolak pengajuan izin?',
-      `${permit.studentName} akan melihat status ini secara realtime.`,
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: status === 'approved' ? 'Setujui' : 'Tolak',
-          style: status === 'approved' ? 'default' : 'destructive',
-          onPress: () => void runReview(permit, status),
-        },
-      ],
-    );
+  const confirmReview = (permit: Permit, status: PermitDecision) => {
+    setPendingConfirm({ permit, status });
+  };
+
+  const handleConfirmDecision = () => {
+    if (!pendingConfirm) return;
+    const { permit, status } = pendingConfirm;
+    setPendingConfirm(null);
+    void runReview(permit, status);
   };
 
   return (
@@ -201,6 +199,65 @@ export default function AssistantPermitsScreen() {
           </View>
         )}
       </ScrollView>
+
+      <Modal
+        visible={pendingConfirm !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPendingConfirm(null)}
+      >
+        <View style={styles.modalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setPendingConfirm(null)}
+            accessibilityRole="button"
+            accessibilityLabel="Tutup dialog konfirmasi izin"
+          />
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>
+              {pendingConfirm?.status === 'approved'
+                ? 'Setujui pengajuan izin?'
+                : 'Tolak pengajuan izin?'}
+            </Text>
+            <Text style={styles.modalMessage}>
+              {pendingConfirm?.status === 'approved'
+                ? `${pendingConfirm.permit.studentName} akan tercatat izin dan tagihan denda yang belum dibayar akan dibatalkan otomatis.`
+                : `${pendingConfirm?.permit.studentName ?? 'Praktikan'} akan melihat status penolakan izin secara realtime.`}
+            </Text>
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={[styles.actionButton, styles.modalCancelButton]}
+                onPress={() => setPendingConfirm(null)}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel="Batal konfirmasi izin"
+              >
+                <Text style={styles.modalCancelText}>Batal</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.actionButton,
+                  pendingConfirm?.status === 'approved'
+                    ? styles.approveButton
+                    : styles.modalDangerButton,
+                ]}
+                onPress={handleConfirmDecision}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  pendingConfirm?.status === 'approved'
+                    ? 'Konfirmasi setujui izin'
+                    : 'Konfirmasi tolak izin'
+                }
+              >
+                <Text style={styles.approveText}>
+                  {pendingConfirm?.status === 'approved' ? 'Setujui' : 'Tolak'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -469,7 +526,7 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     flex: 1,
-    minHeight: 42,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -529,5 +586,52 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(26, 18, 22, 0.45)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  modalCard: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.surface,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.lg,
+    gap: spacing.md,
+    ...shadows.card,
+  },
+  modalTitle: {
+    color: colors.primaryDeep,
+    fontFamily: fonts.bold,
+    fontSize: 17,
+  },
+  modalMessage: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  modalCancelButton: {
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  modalCancelText: {
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  modalDangerButton: {
+    backgroundColor: colors.danger,
   },
 });

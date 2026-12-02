@@ -18,13 +18,14 @@ export function usePermits(): Permit[] {
   const profile = session?.status === 'authenticated' ? session.profile : null;
   const uid = profile?.uid ?? null;
   const role = profile?.role ?? null;
+  const isReviewer = role === 'asisten' || role === 'asprak';
   const assistantSessions = useSessions();
-  const sessionKey = role === 'asisten'
+  const sessionKey = isReviewer
     ? assistantSessions.data.map((item) => item.id).join('|')
     : '';
   const sessionIds = useMemo(
-    () => role === 'asisten' ? (sessionKey ? sessionKey.split('|') : []) : undefined,
-    [role, sessionKey],
+    () => (isReviewer ? (sessionKey ? sessionKey.split('|') : []) : undefined),
+    [isReviewer, sessionKey],
   );
   const key = uid && role ? `${role}:${uid}` : null;
   const [snapshot, setSnapshot] = useState<PermitSnapshot>({ key: null, permits: [] });
@@ -32,7 +33,7 @@ export function usePermits(): Permit[] {
   useEffect(() => {
     if (!key || !uid || !role) return;
 
-    const scope = role === 'asisten' ? { sessionIds: sessionIds ?? [] } : { studentId: uid };
+    const scope = isReviewer ? { sessionIds: sessionIds ?? [] } : { studentId: uid };
     return subscribePermits(
       scope,
       (next) => setSnapshot({ key, permits: next }),
@@ -41,7 +42,7 @@ export function usePermits(): Permit[] {
         setSnapshot({ key, permits: [] });
       },
     );
-  }, [key, role, uid, sessionIds]);
+  }, [isReviewer, key, role, uid, sessionIds]);
 
   return snapshot.key === key ? snapshot.permits : [];
 }

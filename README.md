@@ -118,6 +118,14 @@ Aturan singkat: kode non-rute (komponen, hook, util) disimpan **di luar** `src/a
 - Izin hanya dapat diajukan satu kali per pasangan sesi + praktikan (ID dokumen `permits/{sessionId}_{uid}`); pengajuan ulang untuk sesi yang sama ditolak.
 - Di luar ruang lingkup: bukti foto, ekspor laporan, notifikasi, dan administrasi jadwal lanjutan.
 
+### Asumsi distribusi anggota (Sprint 4)
+
+- Keanggotaan laboratorium (`laboratoryMembers`) menyimpan `uid`, `role`, `laboratoryId`, dan `active`; nama/NIM praktikan diambil dari `studentDirectory` (kedua paritas ganjil & genap) saat tampil.
+- Keanggotaan ganda pada laboratorium yang sama ditolak. Transfer mendukung satu atau banyak praktikan (`laboratoryMembers`) maupun Asprak (`asprakAssignments`), menonaktifkan asal lalu mengaktifkan tujuan tanpa mengubah enrollment, jadwal, sesi, atau riwayat lama.
+- Impor massal mendukung file Excel (`.xlsx`), CSV (`.csv`), dan input teks CSV manual dengan review & edit baris inline. Praktikan memetakan `studentCode` ke `uid` lewat `studentDirectory`, sedangkan Asprak memetakan `email` ke `uid` lewat koleksi `asprakDirectory` (dimigrasi dari `users` memakai `scripts/migrate-asprak-directory.cjs`).
+- Dashboard history (`/aslab/history`) memisahkan tab **Keuangan Denda** dan **Aktivitas Sesi** dengan filter Hari/Minggu/Bulan; data keuangan memakai mock contract `FineSummary`/`PaymentResult` sampai koleksi `fines` (Nadia) dan `payments` (Olivia) terintegrasi.
+- Layar distribusi dan history Aslab berada di `/aslab/manage/*` dan `/aslab/history` (konsisten dengan namespace Aslab).
+
 ### Aturan penghapusan data
 
 - **Sesi**: hanya sesi `terjadwal` yang bisa dihapus. Kelas dan jadwal induknya tidak ikut terhapus.

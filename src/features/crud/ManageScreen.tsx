@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, Stack, type Href } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { ReactNode, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,7 +44,6 @@ const TABS: { key: TabKey; label: string; icon: keyof typeof Ionicons.glyphMap }
   { key: 'classes', label: 'Kelas', icon: 'school-outline' },
   { key: 'schedules', label: 'Jadwal', icon: 'calendar-outline' },
   { key: 'sessions', label: 'Sesi', icon: 'time-outline' },
-  { key: 'laboratories', label: 'Lab', icon: 'business-outline' },
 ];
 
 const FORM_PATHS: Record<CrudKind, string> = {
@@ -204,8 +203,8 @@ export default function ManageScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
         title="Kelola Praktikum"
-        eyebrow="Peran Asisten"
-        onBack={() => goBackOr(router, '/assistant')}
+        eyebrow="Peran Aslab"
+        onBack={() => goBackOr(router, '/aslab')}
       />
 
       <ScrollView
@@ -218,16 +217,6 @@ export default function ManageScreen() {
             <Text style={styles.errorText}>{deleteError}</Text>
           </View>
         ) : null}
-
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/assistant/manage/enrollments' as Href)}
-          style={styles.enrollmentLink}
-        >
-          <Ionicons name="people-outline" size={18} color={colors.primaryDark} />
-          <Text style={styles.enrollmentLinkText}>Kelola enrollment mahasiswa</Text>
-          <Ionicons name="chevron-forward" size={18} color={colors.primaryDark} />
-        </Pressable>
 
         <View style={styles.tabs}>
           {TABS.map((item) => {

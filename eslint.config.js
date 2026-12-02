@@ -4,7 +4,7 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*', 'functions/**'],
+    ignores: ['dist/*', 'functions/**', 'worker/**'],
     settings: {
       'import/resolver': {
         node: {

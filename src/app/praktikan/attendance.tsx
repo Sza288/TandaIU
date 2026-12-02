@@ -1,18 +1,24 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Dimensions,
+  Linking,
+  PanResponder,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AttendanceLocationDetails from '../../components/AttendanceLocationDetails';
+import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
-import ScreenHeader from '../../components/ScreenHeader';
 import StatusBadge from '../../components/StatusBadge';
 import { useAuthSession } from '../../features/auth/AuthSessionContext';
 import { usePraktikanAttendance } from '../../hooks/useAttendanceRecords';
@@ -25,10 +31,14 @@ import {
   buildAttendanceEnrollmentScope,
   checkEnrollmentEligibility,
   checkIn,
+  submitQrAttendance,
+  validateAttendanceQr,
   type AttendanceRecord,
 } from '../../services/attendanceService';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import type { PracticumSession } from '../../types';
+import { parseAttendanceLink } from '../../utils/attendanceLink';
+import { parseAttendanceQrPayload } from '../../utils/attendanceQr';
 import { formatDateLong, formatTime, formatTimeRange } from '../../utils/format';
 import { acquireDeviceLocation } from '../../utils/location';
 import { getEffectiveSessionStatus, isSessionEnded } from '../../utils/session';
@@ -40,11 +50,92 @@ const statusRank: Record<PracticumSession['status'], number> = {
 };
 
 type Feedback = {
-  tone: 'success' | 'error';
+  tone: 'info' | 'success' | 'error';
   message: string;
 };
 
+const WINDOW_HEIGHT = Dimensions.get('window').height;
+const SHEET_HIDDEN_HEIGHT = 54;
+const SHEET_PEEK_HEIGHT = 186;
+const SHEET_EXPANDED_HEIGHT = Math.max(340, Math.min(480, Math.round(WINDOW_HEIGHT * 0.58)));
+
+type SheetSnap = 'hidden' | 'peek' | 'expanded';
+
+function snapToHeight(snap: SheetSnap): number {
+  if (snap === 'hidden') return SHEET_HIDDEN_HEIGHT;
+  if (snap === 'expanded') return SHEET_EXPANDED_HEIGHT;
+  return SHEET_PEEK_HEIGHT;
+}
+
 export default function PraktikanAttendanceScreen() {
+  const insets = useSafeAreaInsets();
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('peek');
+  const [sheetController] = useState(() => {
+    const heightAnim = new Animated.Value(SHEET_PEEK_HEIGHT);
+    let currentHeight = SHEET_PEEK_HEIGHT;
+    let dragStartHeight = SHEET_PEEK_HEIGHT;
+
+    const animateTo = (nextSnap: SheetSnap, onSnap: (snap: SheetSnap) => void) => {
+      const target = snapToHeight(nextSnap);
+      currentHeight = target;
+      onSnap(nextSnap);
+      Animated.spring(heightAnim, {
+        toValue: target,
+        useNativeDriver: false,
+        tension: 70,
+        friction: 11,
+      }).start();
+    };
+
+    const panResponder = PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_evt, gesture) => Math.abs(gesture.dy) > 6,
+      onPanResponderGrant: () => {
+        dragStartHeight = currentHeight;
+      },
+      onPanResponderMove: (_evt, gesture) => {
+        const next = Math.max(
+          SHEET_HIDDEN_HEIGHT,
+          Math.min(SHEET_EXPANDED_HEIGHT, dragStartHeight - gesture.dy),
+        );
+        heightAnim.setValue(next);
+      },
+      onPanResponderRelease: (_evt, gesture) => {
+        const releasedHeight = Math.max(
+          SHEET_HIDDEN_HEIGHT,
+          Math.min(SHEET_EXPANDED_HEIGHT, dragStartHeight - gesture.dy),
+        );
+        if (gesture.vy < -0.45) {
+          animateTo(releasedHeight > SHEET_PEEK_HEIGHT ? 'expanded' : 'peek', setSheetSnap);
+          return;
+        }
+        if (gesture.vy > 0.45) {
+          animateTo(releasedHeight < SHEET_PEEK_HEIGHT ? 'hidden' : 'peek', setSheetSnap);
+          return;
+        }
+        const snaps: SheetSnap[] = ['hidden', 'peek', 'expanded'];
+        const closest = snaps.reduce((best, candidate) =>
+          Math.abs(snapToHeight(candidate) - releasedHeight)
+            < Math.abs(snapToHeight(best) - releasedHeight)
+            ? candidate
+            : best,
+        );
+        animateTo(closest, setSheetSnap);
+      },
+    });
+
+    return { heightAnim, panResponder, animateTo };
+  });
+
+  const cycleSheet = () => {
+    if (sheetSnap === 'hidden') {
+      sheetController.animateTo('peek', setSheetSnap);
+    } else if (sheetSnap === 'peek') {
+      sheetController.animateTo('expanded', setSheetSnap);
+    } else {
+      sheetController.animateTo('hidden', setSheetSnap);
+    }
+  };
   const params = useLocalSearchParams<{ sessionId?: string | string[] }>();
   const linkedSessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
@@ -63,6 +154,7 @@ export default function PraktikanAttendanceScreen() {
     }
     return null;
   }, [profile]);
+
   const sessionResult = useSessions();
   const laboratoryResult = useLaboratories();
   const enrollmentResult = useEnrollments(
@@ -71,15 +163,76 @@ export default function PraktikanAttendanceScreen() {
   const attendanceResult = usePraktikanAttendance(currentUser?.uid);
   const sessions = sessionResult.data;
   const attendances = attendanceResult.data;
+
+  const [permission, requestPermission] = useCameraPermissions();
+  const [requestingPermission, setRequestingPermission] = useState(false);
+  const [cameraError, setCameraError] = useState(false);
+  const [cameraZoom, setCameraZoom] = useState(0);
+  const [autofocusMode, setAutofocusMode] = useState<'on' | 'off'>('on');
+  const [focusPulse, setFocusPulse] = useState(false);
+  const [qrBusy, setQrBusy] = useState(false);
+  const [qrStatus, setQrStatus] = useState<string>('Arahkan kamera ke QR presensi Asisten');
+  const [qrLocked, setQrLocked] = useState(false);
+  const scanLockedRef = useRef(false);
+  const permissionRequestedRef = useRef(false);
+
   const [selectedSession, setSelectedSession] = useState<PracticumSession | null>(null);
   const [submittingSessionId, setSubmittingSessionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
+  const [scanLineAnim] = useState(() => new Animated.Value(0));
+
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    if (!permission?.granted || cameraError || qrLocked || qrBusy) {
+      scanLineAnim.stopAnimation();
+      return;
+    }
+    scanLineAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(scanLineAnim, {
+          toValue: 1,
+          duration: 1900,
+          useNativeDriver: true,
+        }),
+        Animated.timing(scanLineAnim, {
+          toValue: 0,
+          duration: 1900,
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [cameraError, permission?.granted, qrBusy, qrLocked, scanLineAnim]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 5_000);
     return () => clearInterval(timer);
   }, []);
+
+  const requestCameraAccess = useCallback(async () => {
+    setRequestingPermission(true);
+    try {
+      await requestPermission();
+    } catch {
+      setFeedback({
+        tone: 'error',
+        message: 'Izin kamera tidak dapat diminta. Periksa pengaturan perangkat lalu coba lagi.',
+      });
+    } finally {
+      setRequestingPermission(false);
+    }
+  }, [requestPermission]);
+
+  useEffect(() => {
+    if (!permission || permission.granted || permissionRequestedRef.current || !permission.canAskAgain) {
+      return;
+    }
+    permissionRequestedRef.current = true;
+    void requestCameraAccess();
+  }, [permission, requestCameraAccess]);
 
   const attendanceBySession = useMemo(() => {
     const map = new Map<string, AttendanceRecord>();
@@ -109,16 +262,36 @@ export default function PraktikanAttendanceScreen() {
   const hasEnrollment = enrollmentResult.data.length > 0;
   const visibleSessions = useMemo(
     () => {
-      const sorted = [...enrolledSessions].sort((a, b) => {
+      const openOnly = enrolledSessions.filter(
+        (session) =>
+          session.status === 'dibuka'
+          && !isSessionEnded(session, now)
+          && getEffectiveSessionStatus(session, now) === 'dibuka',
+      );
+      return [...openOnly].sort((a, b) => {
         if (a.id === linkedSessionId) return -1;
         if (b.id === linkedSessionId) return 1;
         const byStatus = statusRank[a.status] - statusRank[b.status];
         if (byStatus !== 0) return byStatus;
         return Date.parse(a.startsAt) - Date.parse(b.startsAt);
       });
-      return sorted;
     },
-    [enrolledSessions, linkedSessionId],
+    [enrolledSessions, linkedSessionId, now],
+  );
+
+  const openUnattendedSessions = useMemo(
+    () => visibleSessions.filter((session) => {
+      const attendance = attendanceBySession.get(session.id);
+      const alreadyCheckedIn = attendance !== undefined && attendance.status !== 'dibatalkan';
+      const isCancelled = attendance?.status === 'dibatalkan';
+      return (
+        getEffectiveSessionStatus(session, now) === 'dibuka'
+        && !alreadyCheckedIn
+        && !isCancelled
+        && Boolean(session.laboratoryId)
+      );
+    }),
+    [attendanceBySession, now, visibleSessions],
   );
 
   const loading = sessionResult.loading
@@ -145,13 +318,124 @@ export default function PraktikanAttendanceScreen() {
     attendanceResult.retry();
   };
 
-  const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
+  const resetScanner = () => {
+    scanLockedRef.current = false;
+    setQrLocked(false);
+    setCameraError(false);
+    setQrStatus('Arahkan kamera ke QR presensi Asisten');
+  };
+
+  const handleBarcodeScanned = useCallback(async ({ data }: BarcodeScanningResult) => {
+    if (scanLockedRef.current || qrBusy) return;
+    scanLockedRef.current = true;
+    setQrLocked(true);
+
+    const parsedLinkSessionId = parseAttendanceLink(data);
+    if (parsedLinkSessionId) {
+      router.replace({
+        pathname: '/praktikan/attendance',
+        params: { sessionId: parsedLinkSessionId },
+      });
       return;
     }
-    router.replace('/praktikan');
-  };
+
+    if (!parseAttendanceQrPayload(data)) {
+      setQrStatus('Format QR tidak dikenali');
+      setFeedback({
+        tone: 'error',
+        message: 'Format QR tidak valid. Pindai QR presensi yang ditampilkan asisten.',
+      });
+      return;
+    }
+
+    if (openUnattendedSessions.length === 0) {
+      setQrStatus('Tidak ada sesi terbuka');
+      setFeedback({
+        tone: 'error',
+        message: 'Saat ini belum ada sesi terbuka untuk kelasmu yang menunggu presensi.',
+      });
+      return;
+    }
+
+    setQrBusy(true);
+    setQrStatus('Memvalidasi QR dengan server...');
+
+    let matchedSession: PracticumSession | null = null;
+    let lastValidationReason = 'QR tidak cocok dengan sesi terbuka.';
+
+    for (const candidate of openUnattendedSessions) {
+      try {
+        const validation = await validateAttendanceQr(candidate.id, data);
+        if (validation.ok) {
+          matchedSession = candidate;
+          break;
+        }
+        lastValidationReason = validation.reason;
+      } catch {
+        setQrBusy(false);
+        setQrStatus('Gagal menghubungi server');
+        setFeedback({
+          tone: 'error',
+          message: 'Layanan validasi QR tidak merespons. Periksa koneksi lalu pindai ulang.',
+        });
+        return;
+      }
+    }
+
+    if (!matchedSession) {
+      setQrBusy(false);
+      setQrStatus('QR tidak valid');
+      setFeedback({ tone: 'error', message: lastValidationReason });
+      return;
+    }
+
+    setQrStatus('QR valid. Mengambil lokasi GPS...');
+    const location = await acquireDeviceLocation();
+    if (!location.ok) {
+      setQrBusy(false);
+      setQrStatus('Lokasi belum tersedia');
+      setFeedback({ tone: 'error', message: location.reason });
+      return;
+    }
+
+    setQrStatus('Menyimpan presensi...');
+    try {
+      const qrResult = await submitQrAttendance(matchedSession.id, data, {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        accuracyMeters: location.accuracyMeters,
+      });
+      setQrBusy(false);
+      if (qrResult.ok) {
+        const locationSummary = [
+          typeof qrResult.distanceMeters === 'number'
+            ? `jarak ${Math.round(qrResult.distanceMeters)} m`
+            : null,
+          typeof qrResult.accuracyMeters === 'number'
+            ? `akurasi ${Math.round(qrResult.accuracyMeters)} m`
+            : null,
+        ].filter((v): v is string => v !== null).join('; ');
+        setQrStatus('Presensi QR berhasil dicatat');
+        setFeedback({
+          tone: 'success',
+          message: `Presensi QR ${matchedSession.practicumName} berhasil.${locationSummary ? ` ${locationSummary}.` : ''}`,
+        });
+      } else {
+        setQrStatus('Presensi ditolak');
+        setFeedback({
+          tone: 'error',
+          message: qrResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.',
+        });
+      }
+    } catch {
+      setQrBusy(false);
+      setQrStatus('Gagal menyimpan presensi');
+      setFeedback({
+        tone: 'error',
+        message: 'Layanan presensi tidak merespons. Periksa koneksi lalu pindai ulang QR.',
+      });
+    }
+  }, [openUnattendedSessions, qrBusy]);
 
   const handleConfirmCheckIn = async () => {
     if (!selectedSession || submittingSessionId) return;
@@ -177,7 +461,7 @@ export default function PraktikanAttendanceScreen() {
       setSelectedSession(null);
       setFeedback({
         tone: 'error',
-        message: 'Waktu presensi sesi ini sudah berakhir.',
+        message: 'Sudah melewati jam presensi.',
       });
       return;
     }
@@ -215,307 +499,502 @@ export default function PraktikanAttendanceScreen() {
     });
   };
 
-  return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      <ScreenHeader eyebrow="Praktikan" title="Presensi" onBack={handleBack} />
+  const handleBack = () => {
+    router.replace('/praktikan');
+  };
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        {attendanceServiceMode === 'mock' ? (
-          <View style={styles.modeBanner}>
-            <Ionicons name="flask-outline" size={16} color={colors.warning} />
-            <Text style={styles.modeText}>
-              Mode demo lokal aktif. Isi `.env` Firebase agar presensi tersimpan dan tersinkron
-              realtime.
-            </Text>
-          </View>
-        ) : null}
+  const triggerRefocus = () => {
+    setFocusPulse(true);
+    setAutofocusMode('off');
+    setTimeout(() => {
+      setAutofocusMode('on');
+    }, 120);
+    setTimeout(() => {
+      setFocusPulse(false);
+    }, 650);
+  };
 
-        <View style={styles.identityCard}>
-          <View style={styles.avatar}>
-            <Text style={styles.avatarText}>
-              {currentUser ? currentUser.name.charAt(0).toUpperCase() : '?'}
-            </Text>
-          </View>
-          <View style={styles.identityCopy}>
-            <Text style={styles.identityName}>{currentUser?.name ?? 'Identitas belum tersedia'}</Text>
-            <Text style={styles.identityMeta}>
-              {currentUser
-                ? currentUser.studentCode
-                  ? `NIM ${currentUser.studentCode}`
-                  : currentUser.email
-                : 'Masuk kembali dengan akun praktikan untuk melakukan presensi.'}
-            </Text>
-          </View>
-          <View style={styles.rolePill}>
-            <Text style={styles.roleText}>Praktikan</Text>
-          </View>
+  const adjustZoom = (delta: number) => {
+    setCameraZoom((prev) => {
+      const next = Math.round((prev + delta) * 1000) / 1000;
+      return Math.max(0, Math.min(0.5, next));
+    });
+  };
+
+  const zoomPercent = Math.round((cameraZoom / 0.5) * 100);
+
+  if (Platform.OS === 'web') {
+    const appSchemeUrl = linkedSessionId
+      ? `presensipraktikum://praktikan/attendance?sessionId=${encodeURIComponent(linkedSessionId)}`
+      : 'presensipraktikum://praktikan/attendance';
+    return (
+      <SafeAreaView style={styles.webFallbackPage} edges={['top', 'left', 'right']}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <View style={styles.webFallbackCard}>
+          <Ionicons name="phone-portrait-outline" size={34} color={colors.primary} />
+          <Text style={styles.webFallbackTitle}>Buka di aplikasi TandaIU</Text>
+          <Text style={styles.webFallbackCopy}>
+            Presensi praktikum hanya dapat dilakukan di aplikasi Android TandaIU agar lokasi dan perangkat terverifikasi.
+          </Text>
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => void Linking.openURL(appSchemeUrl)}
+            style={styles.webFallbackButton}
+          >
+            <Text style={styles.webFallbackButtonText}>Buka Aplikasi TandaIU</Text>
+          </Pressable>
         </View>
+      </SafeAreaView>
+    );
+  }
 
-        {displayedFeedback ? (
+  return (
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
+      <Stack.Screen options={{ headerShown: false }} />
+
+      <View style={styles.mainArea}>
+        <View style={styles.scannerStage}>
+          {permission?.granted && !cameraError ? (
+            <CameraView
+              style={StyleSheet.absoluteFill}
+              facing="back"
+              zoom={cameraZoom}
+              autofocus={autofocusMode}
+              barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+              onBarcodeScanned={qrLocked || qrBusy ? undefined : (event) => void handleBarcodeScanned(event)}
+              onMountError={() => setCameraError(true)}
+            />
+          ) : null}
+
           <View
             style={[
-              styles.feedback,
-              displayedFeedback.tone === 'error' ? styles.feedbackError : styles.feedbackSuccess,
+              styles.scannerOverlay,
+              {
+                paddingTop: insets.top + spacing.md,
+                paddingBottom: SHEET_PEEK_HEIGHT + 16,
+              },
             ]}
-            accessibilityLiveRegion="polite"
           >
-            <Ionicons
-              name={displayedFeedback.tone === 'success' ? 'checkmark-circle' : 'alert-circle'}
-              size={17}
-              color={displayedFeedback.tone === 'success' ? colors.success : colors.danger}
-            />
-            <Text
-              style={[
-                styles.feedbackText,
-                displayedFeedback.tone === 'error'
-                  ? styles.feedbackTextError
-                  : styles.feedbackTextSuccess,
-              ]}
-            >
-              {displayedFeedback.message}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Tutup pesan"
-              hitSlop={8}
-              onPress={() => setFeedback(null)}
-            >
-              <Ionicons name="close" size={15} color={colors.textSecondary} />
-            </Pressable>
-          </View>
-        ) : null}
+            <View style={styles.scannerTopBar}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Kembali ke beranda"
+                onPress={handleBack}
+                style={({ pressed }) => [
+                  styles.scannerBackBtn,
+                  pressed && styles.scannerBackBtnPressed,
+                ]}
+              >
+                <Ionicons name="chevron-back" size={20} color={colors.textOnPrimary} />
+              </Pressable>
+              <View style={styles.scannerTitlePill}>
+                <Ionicons name="qr-code" size={14} color={colors.textOnPrimary} />
+                <Text style={styles.scannerTitleText}>Scan QR Presensi</Text>
+              </View>
+              <View style={styles.scannerTopSpacer} />
+            </View>
 
-        <View style={styles.sectionHeading}>
-          <View style={styles.sectionCopy}>
-            <Text style={styles.sectionTitle}>Sesi Praktikum</Text>
-            <Text style={styles.sectionSubtitle}>
-              Presensi hanya dapat dilakukan satu kali saat sesi dibuka.
-            </Text>
+            {permission === null || requestingPermission ? (
+              <View style={styles.scannerPrompt}>
+                <ActivityIndicator color={colors.textOnPrimary} />
+                <Text style={styles.scannerPromptText}>
+                  {requestingPermission ? 'Meminta izin kamera...' : 'Menyiapkan kamera...'}
+                </Text>
+              </View>
+            ) : !permission.granted || cameraError ? (
+              <View style={styles.scannerPrompt}>
+                <View style={styles.cameraIconCircle}>
+                  <Ionicons name="camera-outline" size={26} color={colors.textOnPrimary} />
+                </View>
+                <Text style={styles.scannerPromptTitle}>
+                  {cameraError ? 'Kamera tidak tersedia di perangkat ini' : 'Aktifkan kamera untuk scan QR'}
+                </Text>
+                <Text style={styles.scannerPromptText}>
+                  {cameraError
+                    ? 'Kamu tetap bisa melakukan presensi manual berbasis lokasi di bawah.'
+                    : 'Pindai QR yang ditampilkan asisten seperti QRIS, atau gunakan presensi lokasi di bawah.'}
+                </Text>
+                {!cameraError ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => {
+                      if (permission.canAskAgain) {
+                        void requestCameraAccess();
+                      } else {
+                        void Linking.openSettings();
+                      }
+                    }}
+                    style={({ pressed }) => [
+                      styles.cameraBtn,
+                      pressed && styles.cameraBtnPressed,
+                    ]}
+                  >
+                    <Text style={styles.cameraBtnText}>
+                      {permission.canAskAgain ? 'Aktifkan Kamera' : 'Buka Pengaturan'}
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.reticleWrap}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fokuskan kamera QR"
+                  onPress={triggerRefocus}
+                  style={styles.reticleBox}
+                >
+                  <View style={[styles.corner, styles.cornerTL, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerTR, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerBL, focusPulse && styles.cornerFocus]} />
+                  <View style={[styles.corner, styles.cornerBR, focusPulse && styles.cornerFocus]} />
+                  {focusPulse ? (
+                    <View pointerEvents="none" style={styles.focusRing}>
+                      <Ionicons name="scan-outline" size={24} color={colors.textOnPrimary} />
+                    </View>
+                  ) : null}
+                  {!qrLocked && !qrBusy ? (
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.scanLine,
+                        {
+                          transform: [
+                            {
+                              translateY: scanLineAnim.interpolate({
+                                inputRange: [0, 1],
+                                outputRange: [-94, 94],
+                              }),
+                            },
+                          ],
+                        },
+                      ]}
+                    />
+                  ) : null}
+                  {qrBusy ? <ActivityIndicator color={colors.textOnPrimary} size="large" /> : null}
+                </Pressable>
+              </View>
+            )}
+
+            <View style={styles.scannerBottomWrap}>
+              {permission?.granted && !cameraError ? (
+                <View style={styles.zoomBar}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Perkecil zoom"
+                    onPress={() => adjustZoom(-0.05)}
+                    style={({ pressed }) => [styles.zoomStepBtn, pressed && styles.zoomBtnPressed]}
+                  >
+                    <Ionicons name="remove" size={14} color={colors.textOnPrimary} />
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Reset zoom ke 0 persen"
+                    onPress={() => setCameraZoom(0)}
+                    style={({ pressed }) => [
+                      styles.zoomPercentPill,
+                      cameraZoom > 0 && styles.zoomPresetBtnActive,
+                      pressed && styles.zoomBtnPressed,
+                    ]}
+                  >
+                    <Text style={styles.zoomPresetTextActive}>{zoomPercent}%</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Perbesar zoom"
+                    onPress={() => adjustZoom(0.05)}
+                    style={({ pressed }) => [styles.zoomStepBtn, pressed && styles.zoomBtnPressed]}
+                  >
+                    <Ionicons name="add" size={14} color={colors.textOnPrimary} />
+                  </Pressable>
+                </View>
+              ) : null}
+              <View style={styles.scannerBottomBar}>
+                <View style={styles.scannerStatusPill}>
+                  <Text style={styles.scannerStatusText} numberOfLines={1}>
+                    {qrStatus}
+                  </Text>
+                </View>
+                {qrLocked && !qrBusy ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={resetScanner}
+                    style={({ pressed }) => [
+                      styles.rescanPill,
+                      pressed && styles.rescanPillPressed,
+                    ]}
+                  >
+                    <Ionicons name="refresh" size={14} color={colors.textOnPrimary} />
+                    <Text style={styles.rescanText}>Pindai ulang</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            </View>
           </View>
         </View>
 
-        {!currentUser ? (
-          <View style={styles.stateCard}>
-            <Ionicons name="person-outline" size={32} color={colors.textSecondary} />
-            <Text style={styles.stateTitle}>Identitas praktikan belum siap</Text>
-            <Text style={styles.stateText}>
-              Masuk kembali dengan akun praktikan agar presensi bisa dicatat.
-            </Text>
-          </View>
-        ) : loading ? (
-          <View style={styles.stateCard}>
-            <ActivityIndicator color={colors.primary} />
-            <Text style={styles.stateText}>Memuat sesi, laboratorium, dan data pendaftaran...</Text>
-          </View>
-        ) : error ? (
-          <View style={styles.stateCard}>
-            <Ionicons name="cloud-offline-outline" size={32} color={colors.danger} />
-            <Text style={styles.stateTitle}>Data presensi tidak dapat dimuat</Text>
-            <Text style={styles.stateText}>{error}</Text>
+        <Animated.View style={[styles.manualSheet, { height: sheetController.heightAnim }]}>
+          <View
+            style={styles.sheetDragArea}
+            {...sheetController.panResponder.panHandlers}
+          >
+            <View style={styles.sheetGrabber} />
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="Coba muat ulang data presensi"
-              onPress={retryData}
-              style={({ pressed }) => [styles.retryButton, pressed && styles.pressed]}
+              accessibilityLabel={
+                sheetSnap === 'hidden'
+                  ? 'Tampilkan presensi manual'
+                  : sheetSnap === 'peek'
+                    ? 'Perluas presensi manual'
+                    : 'Sembunyikan presensi manual'
+              }
+              onPress={cycleSheet}
+              style={styles.sheetHeader}
             >
-              <Text style={styles.retryText}>Coba Lagi</Text>
+              <Text style={styles.sectionTitle}>Presensi Manual</Text>
+              <View style={styles.sheetToggleBtn}>
+                <Ionicons
+                  name={sheetSnap === 'expanded' ? 'chevron-down' : 'chevron-up'}
+                  size={16}
+                  color={colors.primaryDark}
+                />
+              </View>
             </Pressable>
           </View>
-        ) : !hasEnrollment ? (
-          <View style={styles.stateCard}>
-            <Ionicons name="link-outline" size={32} color={colors.textSecondary} />
-            <Text style={styles.stateTitle}>Enrollment belum tersedia</Text>
-            <Text style={styles.stateText}>
-              Akunmu belum terhubung ke kelas praktikum mana pun, jadi daftar sesi presensi
-              dikosongkan. Hubungi asisten untuk menyiapkan enrollment akun.
-            </Text>
-          </View>
-        ) : visibleSessions.length === 0 ? (
-          <View style={styles.stateCard}>
-            <Ionicons name="calendar-clear-outline" size={32} color={colors.textSecondary} />
-            <Text style={styles.stateTitle}>Belum ada sesi praktikum</Text>
-            <Text style={styles.stateText}>
-              Sesi yang tersedia untuk kelasmu akan muncul di sini.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {visibleSessions.map((session) => {
-              const laboratory = session.laboratoryId
-                ? laboratoriesById.get(session.laboratoryId)
-                : undefined;
-              const laboratoryUnavailable = !session.laboratoryId
-                ? 'Sesi ini belum terhubung ke laboratorium; presensi tidak dapat dilakukan.'
-                : laboratoryResult.error
-                  ? 'Informasi laboratorium tidak dapat dimuat; lokasi tetap akan divalidasi oleh server.'
-                  : !laboratory
-                    ? 'Data laboratorium sesi ini tidak ditemukan; presensi tidak dapat dilakukan.'
-                    : null;
-              const missingLaboratory = !session.laboratoryId
-                || (!laboratoryResult.error && !laboratory);
-              const attendance = attendanceBySession.get(session.id);
-              const alreadyCheckedIn =
-                attendance !== undefined && attendance.status !== 'dibatalkan';
-              const isCancelled = attendance?.status === 'dibatalkan';
-              const ended = isSessionEnded(session, now);
-              const effectiveStatus = getEffectiveSessionStatus(session, now);
-              const isOpen = effectiveStatus === 'dibuka';
-              const disabled =
-                alreadyCheckedIn
-                || isCancelled
-                || !isOpen
-                || submittingSessionId !== null
-                || missingLaboratory;
 
-              const buttonLabel = alreadyCheckedIn
-                ? 'Sudah Presensi'
-                : isCancelled
-                  ? 'Presensi Dibatalkan'
-                : isOpen
-                  ? 'Presensi Sekarang'
-                  : session.status === 'dibuka' && ended
-                    ? 'Waktu Presensi Berakhir'
-                    : effectiveStatus === 'terjadwal'
-                      ? 'Belum Dibuka'
-                      : 'Sesi Ditutup';
+          <ScrollView
+            style={styles.sheetScroll}
+            contentContainerStyle={styles.sheetScrollContent}
+            showsVerticalScrollIndicator={false}
+          >
 
-              return (
-                <View key={session.id} style={styles.sessionCard}>
-                  <View style={styles.sessionTop}>
-                    <View style={styles.sessionIcon}>
-                      <Ionicons name="school-outline" size={20} color={colors.primary} />
-                    </View>
-                    <View style={styles.sessionCopy}>
-                      <Text style={styles.sessionTitle} numberOfLines={2}>
-                        {session.practicumName}
-                      </Text>
-                      <Text style={styles.sessionMeta}>Kelas {session.className}</Text>
-                    </View>
-                    <StatusBadge status={effectiveStatus} />
-                  </View>
+          {attendanceServiceMode === 'mock' ? (
+            <View style={styles.modeBanner}>
+              <Ionicons name="flask-outline" size={16} color={colors.warning} />
+              <Text style={styles.modeText}>
+                Mode demo lokal aktif. Isi `.env` Firebase agar presensi tersimpan realtime.
+              </Text>
+            </View>
+          ) : null}
 
-                  <View style={styles.metaRow}>
-                    <View style={styles.metaItem}>
-                      <Ionicons name="calendar-outline" size={13} color={colors.primary} />
-                      <Text style={styles.metaText}>{formatDateLong(session.startsAt)}</Text>
+          {displayedFeedback ? (
+            <View
+              style={[
+                styles.feedback,
+                displayedFeedback.tone === 'error'
+                  ? styles.feedbackError
+                  : styles.feedbackSuccess,
+              ]}
+              accessibilityLiveRegion="polite"
+            >
+              <Ionicons
+                name={displayedFeedback.tone === 'success' ? 'checkmark-circle' : 'alert-circle'}
+                size={17}
+                color={displayedFeedback.tone === 'success' ? colors.success : colors.danger}
+              />
+              <Text
+                style={[
+                  styles.feedbackText,
+                  displayedFeedback.tone === 'error'
+                    ? styles.feedbackTextError
+                    : styles.feedbackTextSuccess,
+                ]}
+              >
+                {displayedFeedback.message}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tutup pesan"
+                hitSlop={8}
+                onPress={() => setFeedback(null)}
+              >
+                <Ionicons name="close" size={15} color={colors.inkSoft} />
+              </Pressable>
+            </View>
+          ) : null}
+
+          {!currentUser ? (
+            <View style={styles.stateCard}>
+              <Ionicons name="person-outline" size={28} color={colors.inkSoft} />
+              <Text style={styles.stateTitle}>Identitas praktikan belum siap</Text>
+              <Text style={styles.stateText}>
+                Masuk kembali dengan akun praktikan agar presensi bisa dicatat.
+              </Text>
+            </View>
+          ) : loading ? (
+            <View style={styles.stateCard}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={styles.stateText}>Memuat sesi, laboratorium, dan data pendaftaran...</Text>
+            </View>
+          ) : error ? (
+            <View style={styles.stateCard}>
+              <Ionicons name="cloud-offline-outline" size={28} color={colors.danger} />
+              <Text style={styles.stateTitle}>Data presensi tidak dapat dimuat</Text>
+              <Text style={styles.stateText}>{error}</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Coba muat ulang data presensi"
+                onPress={retryData}
+                style={({ pressed }) => [
+                  styles.retryButton,
+                  pressed && styles.retryButtonPressed,
+                ]}
+              >
+                {({ pressed }) => (
+                  <Text style={[styles.retryText, pressed && styles.retryTextPressed]}>
+                    Coba Lagi
+                  </Text>
+                )}
+              </Pressable>
+            </View>
+          ) : !hasEnrollment ? (
+            <View style={styles.stateCard}>
+              <Ionicons name="link-outline" size={28} color={colors.inkSoft} />
+              <Text style={styles.stateTitle}>Enrollment belum tersedia</Text>
+              <Text style={styles.stateText}>
+                Akunmu belum terhubung ke kelas praktikum mana pun. Hubungi asisten untuk menyiapkan enrollment.
+              </Text>
+            </View>
+          ) : visibleSessions.length === 0 ? (
+            <View style={styles.stateCard}>
+              <Ionicons name="calendar-clear-outline" size={28} color={colors.inkSoft} />
+              <Text style={styles.stateTitle}>Belum ada sesi yang sedang dibuka</Text>
+              <Text style={styles.stateText}>
+                Sesi yang sedang dibuka oleh asisten akan otomatis tampil di sini untuk presensi manual berbasis lokasi.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.list}>
+              {visibleSessions.map((session) => {
+                const laboratory = session.laboratoryId
+                  ? laboratoriesById.get(session.laboratoryId)
+                  : undefined;
+                const laboratoryUnavailable = !session.laboratoryId
+                  ? 'Sesi ini belum terhubung ke laboratorium; presensi tidak dapat dilakukan.'
+                  : laboratoryResult.error
+                    ? 'Informasi laboratorium tidak dapat dimuat; lokasi tetap akan divalidasi oleh server.'
+                    : !laboratory
+                      ? 'Data laboratorium sesi ini tidak ditemukan; presensi tidak dapat dilakukan.'
+                      : null;
+                const missingLaboratory = !session.laboratoryId
+                  || (!laboratoryResult.error && !laboratory);
+                const attendance = attendanceBySession.get(session.id);
+                const alreadyCheckedIn =
+                  attendance !== undefined && attendance.status !== 'dibatalkan';
+                const isCancelled = attendance?.status === 'dibatalkan';
+                const ended = isSessionEnded(session, now);
+                const effectiveStatus = getEffectiveSessionStatus(session, now);
+                const isOpen = effectiveStatus === 'dibuka';
+                const disabled =
+                  alreadyCheckedIn
+                  || isCancelled
+                  || !isOpen
+                  || submittingSessionId !== null
+                  || missingLaboratory;
+
+                const buttonLabel = alreadyCheckedIn
+                  ? 'Sudah Presensi'
+                  : isCancelled
+                    ? 'Presensi Dibatalkan'
+                    : isOpen
+                      ? 'Presensi Lokasi'
+                      : session.status === 'dibuka' && ended
+                        ? 'Sudah melewati jam presensi'
+                        : effectiveStatus === 'terjadwal'
+                          ? 'Belum Dibuka'
+                          : 'Sesi Ditutup';
+
+                return (
+                  <View key={session.id} style={styles.sessionCard}>
+                    <View style={styles.sessionTop}>
+                      <View style={styles.sessionIcon}>
+                        <Ionicons name="location-outline" size={19} color={colors.primaryDark} />
+                      </View>
+                      <View style={styles.sessionCopy}>
+                        <Text style={styles.sessionTitle} numberOfLines={2}>
+                          {session.practicumName}
+                        </Text>
+                        <Text style={styles.sessionMeta}>
+                          Kelas {session.className} · {laboratory?.name ?? 'Lab belum tersedia'}
+                        </Text>
+                      </View>
+                      <StatusBadge status={effectiveStatus} />
                     </View>
-                    <View style={styles.metaItem}>
-                      <Ionicons name="time-outline" size={13} color={colors.primary} />
+
+                    <View style={styles.metaRow}>
                       <Text style={styles.metaText}>
-                        {formatTimeRange(session.startsAt, session.endsAt)}
+                        {formatDateLong(session.startsAt)} · {formatTimeRange(session.startsAt, session.endsAt)}
                       </Text>
-                    </View>
-                  </View>
-                  <View style={styles.metaRow}>
-                    <View style={styles.metaItem}>
-                      <Ionicons name="location-outline" size={13} color={colors.primary} />
-                      <Text style={styles.metaText} numberOfLines={1}>
-                        {laboratory?.name ?? 'Laboratorium tidak tersedia'}
-                      </Text>
-                    </View>
-                    <View style={styles.metaItem}>
-                      <Ionicons name="navigate-outline" size={13} color={colors.primary} />
                       <Text style={styles.metaText}>
-                        Radius presensi: {laboratory ? `${laboratory.radius} m` : '—'}
+                        Radius {laboratory ? `${laboratory.radius} m` : '—'}
                       </Text>
                     </View>
-                  </View>
-                  {laboratoryUnavailable ? (
-                    <Text style={styles.actionHint}>{laboratoryUnavailable}</Text>
-                  ) : null}
 
-                  {attendance ? (
-                    <View style={[styles.checkedInBanner, isCancelled && styles.cancelledBanner]}>
-                      <Ionicons
-                        name={isCancelled ? 'close-circle' : 'checkmark-circle'}
-                        size={15}
-                        color={isCancelled ? colors.warning : colors.success}
-                      />
-                      <Text style={[styles.checkedInText, isCancelled && styles.cancelledText]}>
-                        {isCancelled
-                          ? 'Presensi sebelumnya dibatalkan oleh asisten.'
-                          : `Presensi tercatat${attendance.attendedAt
-                            ? ` pukul ${formatTime(attendance.attendedAt)} WIB`
-                            : ''}`}
-                      </Text>
-                    </View>
-                  ) : null}
-                  {attendance ? <AttendanceLocationDetails attendance={attendance} /> : null}
+                    {laboratoryUnavailable ? (
+                      <Text style={styles.actionHint}>{laboratoryUnavailable}</Text>
+                    ) : null}
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${buttonLabel} untuk ${session.practicumName}`}
-                    disabled={disabled}
-                    onPress={() => setSelectedSession(session)}
-                    style={({ pressed }) => [
-                      styles.actionButton,
-                      disabled && styles.actionButtonDisabled,
-                      pressed && !disabled && styles.pressed,
-                    ]}
-                  >
-                    <Ionicons
-                      name={isCancelled
-                        ? 'close-circle'
-                        : alreadyCheckedIn
-                          ? 'checkmark-circle'
-                          : 'checkmark-done-circle'}
-                      size={18}
-                      color={disabled ? colors.textMuted : colors.textOnPrimary}
-                    />
-                    <Text
-                      style={[
-                        styles.actionButtonText,
-                        disabled && styles.actionButtonTextDisabled,
-                      ]}
-                    >
-                      {submittingSessionId === session.id ? 'Memproses...' : buttonLabel}
-                    </Text>
-                  </Pressable>
+                    {attendance ? (
+                      <View style={[styles.checkedInBanner, isCancelled && styles.cancelledBanner]}>
+                        <Ionicons
+                          name={isCancelled ? 'close-circle' : 'checkmark-circle'}
+                          size={15}
+                          color={isCancelled ? colors.warning : colors.success}
+                        />
+                        <Text style={[styles.checkedInText, isCancelled && styles.cancelledText]}>
+                          {isCancelled
+                            ? 'Presensi sebelumnya dibatalkan oleh asisten.'
+                            : `Presensi tercatat${attendance.attendedAt
+                              ? ` pukul ${formatTime(attendance.attendedAt)} WIB`
+                              : ''}`}
+                        </Text>
+                      </View>
+                    ) : null}
+                    {attendance ? <AttendanceLocationDetails attendance={attendance} /> : null}
 
-                  {isOpen && !missingLaboratory && !alreadyCheckedIn && !isCancelled ? (
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={`Scan QR Asprak untuk ${session.practicumName}`}
-                      disabled={submittingSessionId !== null}
-                      onPress={() => router.push({
-                        pathname: '/praktikan/qr-scan',
-                        params: { sessionId: session.id },
-                      })}
+                      accessibilityLabel={`${buttonLabel} untuk ${session.practicumName}`}
+                      disabled={disabled}
+                      onPress={() => setSelectedSession(session)}
                       style={({ pressed }) => [
-                        styles.qrActionButton,
-                        submittingSessionId !== null && styles.actionButtonDisabled,
-                        pressed && submittingSessionId === null && styles.pressed,
+                        styles.actionButton,
+                        disabled && styles.actionButtonDisabled,
+                        pressed && !disabled && styles.actionButtonPressed,
                       ]}
                     >
-                      <Ionicons name="qr-code-outline" size={18} color={colors.primaryDark} />
-                      <Text style={styles.qrActionButtonText}>Scan QR Asprak</Text>
+                      <Ionicons
+                        name={isCancelled
+                          ? 'close-circle'
+                          : alreadyCheckedIn
+                            ? 'checkmark-circle'
+                            : 'navigate'}
+                        size={16}
+                        color={disabled ? colors.inkMuted : colors.textOnPrimary}
+                      />
+                      <Text
+                        style={[
+                          styles.actionButtonText,
+                          disabled && styles.actionButtonTextDisabled,
+                        ]}
+                      >
+                        {submittingSessionId === session.id ? 'Memproses lokasi...' : buttonLabel}
+                      </Text>
                     </Pressable>
-                  ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          )}
+          </ScrollView>
+        </Animated.View>
+      </View>
 
-                  {!alreadyCheckedIn && !isCancelled && session.status === 'terjadwal' ? (
-                    <Text style={styles.actionHint}>
-                      Tombol aktif setelah asisten membuka sesi.
-                    </Text>
-                  ) : !alreadyCheckedIn && !isCancelled && effectiveStatus === 'ditutup' ? (
-                    <Text style={styles.actionHint}>
-                      {session.status === 'dibuka' && ended
-                        ? 'Waktu presensi sesi ini sudah berakhir (WIB).'
-                        : ended
-                          ? 'Jadwal sesi sudah berakhir, presensi tidak dapat dilakukan.'
-                          : 'Sesi sudah ditutup, presensi tidak dapat dilakukan.'}
-                    </Text>
-                  ) : null}
-                </View>
-              );
-            })}
-          </View>
-        )}
-      </ScrollView>
+      <BottomNav />
 
       <ConfirmationModal
         visible={selectedSession !== null}
-        title="Konfirmasi presensi"
-        message={`Presensi ${selectedSession?.practicumName ?? 'praktikum'} sebagai ${currentUser?.name ?? 'akun ini'}? Presensi hanya dapat dilakukan satu kali.`}
+        title="Konfirmasi presensi lokasi"
+        message={`Presensi manual berbasis GPS untuk ${selectedSession?.practicumName ?? 'praktikum'} sebagai ${currentUser?.name ?? 'akun ini'}?`}
         confirmLabel="Presensi"
         onCancel={() => setSelectedSession(null)}
         onConfirm={() => void handleConfirmCheckIn()}
@@ -525,14 +1004,371 @@ export default function PraktikanAttendanceScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
+  webFallbackPage: {
     flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: spacing.xl,
     backgroundColor: colors.background,
   },
-  content: {
+  webFallbackCard: {
+    width: '100%',
+    maxWidth: 420,
+    alignItems: 'center',
     gap: spacing.md,
+    padding: spacing.xl,
+    borderRadius: radius.xl,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  webFallbackTitle: {
+    color: colors.primaryDeep,
+    fontFamily: fonts.heading,
+    fontSize: 20,
+    textAlign: 'center',
+  },
+  webFallbackCopy: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  webFallbackButton: {
+    minHeight: 46,
     paddingHorizontal: spacing.xl,
-    paddingBottom: spacing.xxxl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webFallbackButtonText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+  container: {
+    flex: 1,
+    backgroundColor: colors.surface,
+  },
+  mainArea: {
+    flex: 1,
+    position: 'relative',
+    backgroundColor: '#191015',
+  },
+  scannerStage: {
+    flex: 1,
+    backgroundColor: '#191015',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  scannerOverlay: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.xl,
+    paddingTop: spacing.md,
+    backgroundColor: 'rgba(25, 16, 21, 0.36)',
+  },
+  scannerTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  scannerBackBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(25, 16, 21, 0.65)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scannerBackBtnPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.94 }],
+  },
+  scannerTopSpacer: {
+    width: 38,
+  },
+  scannerTitlePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(25, 16, 21, 0.65)',
+  },
+  scannerTitleText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+  reticleWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  reticleBox: {
+    width: 232,
+    height: 232,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  cornerFocus: {
+    borderColor: colors.textOnPrimary,
+  },
+  focusRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.85)',
+    backgroundColor: 'rgba(232, 64, 122, 0.25)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(25, 16, 21, 0.68)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  zoomStepBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPercentPill: {
+    minWidth: 52,
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  zoomPresetBtnActive: {
+    backgroundColor: colors.primary,
+  },
+  zoomBtnPressed: {
+    opacity: 0.75,
+  },
+  zoomPresetTextActive: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  scanLine: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    height: 2.5,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 0 },
+    shadowOpacity: 0.9,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  corner: {
+    position: 'absolute',
+    width: 30,
+    height: 30,
+    borderColor: colors.primary,
+  },
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderTopWidth: 4,
+    borderLeftWidth: 4,
+    borderTopLeftRadius: 14,
+  },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderTopWidth: 4,
+    borderRightWidth: 4,
+    borderTopRightRadius: 14,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderBottomWidth: 4,
+    borderLeftWidth: 4,
+    borderBottomLeftRadius: 14,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderBottomWidth: 4,
+    borderRightWidth: 4,
+    borderBottomRightRadius: 14,
+  },
+  scannerPrompt: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.lg,
+  },
+  cameraIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scannerPromptTitle: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    textAlign: 'center',
+  },
+  scannerPromptText: {
+    color: 'rgba(255, 255, 255, 0.78)',
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  cameraBtn: {
+    marginTop: 4,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: 10,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  cameraBtnPressed: {
+    backgroundColor: colors.primaryDark,
+    transform: [{ scale: 0.96 }],
+  },
+  cameraBtnText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  scannerBottomWrap: {
+    alignItems: 'center',
+    gap: 8,
+  },
+  scannerBottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+  },
+  scrollCue: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  scrollCueText: {
+    color: 'rgba(255, 255, 255, 0.72)',
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
+  scannerStatusPill: {
+    flexShrink: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(25, 16, 21, 0.7)',
+  },
+  scannerStatusText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+  rescanPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  rescanPillPressed: {
+    backgroundColor: colors.primaryDark,
+  },
+  rescanText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+  manualSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+    shadowColor: '#191015',
+    shadowOffset: { width: 0, height: -6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+  sheetDragArea: {
+    paddingHorizontal: spacing.xxl,
+    paddingTop: 10,
+    paddingBottom: 8,
+    gap: 8,
+    backgroundColor: colors.surface,
+  },
+  sheetGrabber: {
+    width: 38,
+    height: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.16)',
+    alignSelf: 'center',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sheetToggleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetScroll: {
+    flex: 1,
+  },
+  sheetScrollContent: {
+    paddingHorizontal: spacing.xxl,
+    paddingTop: 4,
+    paddingBottom: spacing.xxl,
+    gap: spacing.md,
+  },
+  sheetHeaderCopy: { flex: 1, gap: 2 },
+  sectionTitle: {
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 17,
+    letterSpacing: -0.2,
+  },
+  sectionSubtitle: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
   },
   modeBanner: {
     flexDirection: 'row',
@@ -540,8 +1376,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     padding: spacing.md,
     borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.warningBg,
     backgroundColor: colors.warningBg,
   },
   modeText: {
@@ -551,268 +1385,136 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
   },
-  identityCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySoft,
-  },
-  avatarText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 15,
-  },
-  identityCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  identityName: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 15,
-  },
-  identityMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-  },
-  rolePill: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySofter,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
-  },
-  roleText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 10,
-  },
   feedback: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-    padding: spacing.sm,
-    borderWidth: 1,
-    borderRadius: radius.md,
-  },
-  feedbackSuccess: {
-    borderColor: colors.success,
-    backgroundColor: colors.successBg,
-  },
-  feedbackError: {
-    borderColor: colors.danger,
-    backgroundColor: colors.dangerBg,
-  },
-  feedbackText: {
-    flex: 1,
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  feedbackTextSuccess: {
-    color: colors.success,
-  },
-  feedbackTextError: {
-    color: colors.danger,
-  },
-  sectionHeading: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  sectionCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontFamily: fonts.heading,
-    fontSize: 17,
-  },
-  sectionSubtitle: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-  },
-  list: {
-    gap: spacing.md,
-  },
-  sessionCard: {
-    gap: spacing.md,
-    padding: spacing.lg,
+    gap: spacing.sm,
+    padding: spacing.md,
     borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
+  },
+  feedbackSuccess: { backgroundColor: colors.successBg },
+  feedbackError: { backgroundColor: colors.dangerBg },
+  feedbackText: { flex: 1, fontFamily: fonts.semiBold, fontSize: 12.5, lineHeight: 18 },
+  feedbackTextSuccess: { color: colors.success },
+  feedbackTextError: { color: colors.danger },
+  list: { gap: spacing.md },
+  sessionCard: {
+    padding: spacing.lg,
+    borderRadius: 22,
+    backgroundColor: '#FAF6F8',
+    gap: spacing.sm,
   },
   sessionTop: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     gap: spacing.md,
   },
   sessionIcon: {
     width: 40,
     height: 40,
+    borderRadius: 13,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.md,
-    backgroundColor: colors.primarySofter,
   },
-  sessionCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
+  sessionCopy: { flex: 1, gap: 2 },
   sessionTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: 14,
   },
   sessionMeta: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 12,
   },
   metaRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  metaItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    gap: spacing.xs,
-  },
   metaText: {
-    flexShrink: 1,
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 11,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   checkedInBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.sm,
-    paddingVertical: spacing.xs,
-    borderRadius: radius.pill,
+    gap: 6,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.md,
     backgroundColor: colors.successBg,
-    alignSelf: 'flex-start',
   },
-  checkedInText: {
-    color: colors.success,
-    fontFamily: fonts.semiBold,
-    fontSize: 11,
-  },
-  cancelledBanner: {
-    backgroundColor: colors.warningBg,
-  },
-  cancelledText: {
-    color: colors.warning,
-  },
+  cancelledBanner: { backgroundColor: colors.warningBg },
+  checkedInText: { flex: 1, color: colors.success, fontFamily: fonts.semiBold, fontSize: 12 },
+  cancelledText: { color: colors.warning },
   actionButton: {
+    marginTop: 4,
     minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: spacing.sm,
-    borderRadius: radius.md,
+    gap: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  actionButtonPressed: {
     backgroundColor: colors.primaryDark,
-  },
-  qrActionButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
-    backgroundColor: colors.surface,
-  },
-  qrActionButtonText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 13,
+    transform: [{ scale: 0.97 }],
   },
   actionButtonDisabled: {
-    backgroundColor: colors.neutralBg,
-    borderWidth: 1,
-    borderColor: colors.neutralBorder,
+    backgroundColor: 'rgba(43, 18, 32, 0.08)',
   },
   actionButtonText: {
     color: colors.textOnPrimary,
     fontFamily: fonts.bold,
     fontSize: 13,
   },
-  actionButtonTextDisabled: {
-    color: colors.neutral,
-  },
+  actionButtonTextDisabled: { color: colors.inkMuted },
   actionHint: {
-    color: colors.textMuted,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 10,
-    lineHeight: 15,
-    textAlign: 'center',
+    fontSize: 12,
+    lineHeight: 17,
   },
   stateCard: {
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+    borderRadius: 22,
+    backgroundColor: '#FAF6F8',
     alignItems: 'center',
-    gap: spacing.xs,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
+    gap: spacing.sm,
   },
   stateTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 15,
     textAlign: 'center',
   },
   stateText: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
   },
   retryButton: {
-    minHeight: 36,
     marginTop: spacing.xs,
+    minHeight: 40,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: spacing.lg,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySoft,
   },
-  retryText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 12,
+  retryButtonPressed: {
+    backgroundColor: colors.primary,
+    transform: [{ scale: 0.96 }],
   },
-  pressed: {
-    opacity: 0.85,
-  },
+  retryText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  retryTextPressed: { color: colors.textOnPrimary },
 });

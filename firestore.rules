@@ -1,8 +1,8 @@
-
 rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -11,33 +11,16 @@ service cloud.firestore {
       return /databases/$(database)/documents/users/$(uid);
     }
 
-    function hasValidProfile(uid) {
-      return exists(userPath(uid))
-        && get(userPath(uid)).data.role in ['praktikan', 'asisten', 'assistant']
-        && get(userPath(uid)).data.name is string
-        && get(userPath(uid)).data.email is string;
-    }
-
-    function userRole() {
-      return get(userPath(request.auth.uid)).data.role;
-    }
-
-    function isPraktikan() {
-      return isSignedIn()
-        && validPraktikanProfile(get(userPath(request.auth.uid)).data);
-    }
-
     function validPraktikanProfile(data) {
       return data.role == 'praktikan'
         && data.name is string
         && data.email is string;
     }
 
-    // Role comes from the trusted profile; semester ownership comes from an Admin SDK custom claim.
-    function isAssistant() {
+    function isPraktikan() {
       return isSignedIn()
-        && validAssistantProfile(get(userPath(request.auth.uid)).data)
-        && request.auth.token.assistantSemesterParity in ['ganjil', 'genap'];
+        && exists(userPath(request.auth.uid))
+        && validPraktikanProfile(get(userPath(request.auth.uid)).data);
     }
 
     function validAssistantProfile(data) {
@@ -46,11 +29,68 @@ service cloud.firestore {
         && data.email is string;
     }
 
-    function semesterMatchesAssignment(semester) {
-      return semester is int
-        && semester > 0
-        && ((semester % 2 == 1 && request.auth.token.assistantSemesterParity == 'ganjil')
-          || (semester % 2 == 0 && request.auth.token.assistantSemesterParity == 'genap'));
+    function isAssistant() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && validAssistantProfile(get(userPath(request.auth.uid)).data)
+        && request.auth.token.assistantSemesterParity in ['ganjil', 'genap'];
+    }
+
+    function validAslabProfile(data) {
+      return data.keys().hasAll(['role', 'name', 'email'])
+        && data.role == 'aslab'
+        && data.name is string
+        && data.email is string
+        && (
+          !data.keys().hasAny(['active'])
+          || data.active == true
+        );
+    }
+
+    function isAslab() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && validAslabProfile(get(userPath(request.auth.uid)).data);
+    }
+
+    // Asprak memakai scope turunan backend dari `asprakAssignments`.
+    // Firestore Rules tidak dapat menjalankan query ke assignment, sehingga
+    // `syncAsprakAccess` menulis dokumen deterministic di dua koleksi berikut.
+    function validAsprakProfile(data) {
+      return data.role == 'asprak'
+        && data.name is string
+        && data.email is string;
+    }
+
+    function isAsprak() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && validAsprakProfile(get(userPath(request.auth.uid)).data);
+    }
+
+    function asprakHasClassAccess(classId) {
+      return isAsprak()
+        && classId is string
+        && exists(/databases/$(database)/documents/asprakClassAccess/$(classId + '_' + request.auth.uid));
+    }
+
+    function asprakHasScheduleAccess(scheduleId) {
+      return isAsprak()
+        && scheduleId is string
+        && exists(/databases/$(database)/documents/asprakScheduleAccess/$(scheduleId + '_' + request.auth.uid));
+    }
+
+    function validCourseCatalog(data, courseId) {
+      return data.keys().hasAll(['courseId', 'name', 'semester', 'semesterParity'])
+        && data.courseId == courseId
+        && data.name is string
+        && data.name.size() > 0
+        && data.semester is int
+        && data.semester > 0
+        && data.semesterParity in ['ganjil', 'genap']
+        && data.semesterParity == (
+          data.semester % 2 == 1 ? 'ganjil' : 'genap'
+        );
     }
 
     function courseMatchesSemester(courseId, semester, parity) {
@@ -63,7 +103,13 @@ service cloud.firestore {
 
     function courseCatalogEntryMatches(courseId, semester, parity) {
       let coursePath = /databases/$(database)/documents/courseCatalog/$(courseId);
-      return courseCatalogEntryMatchesData(get(coursePath).data, semester, parity);
+
+      return !exists(coursePath)
+        || courseCatalogEntryMatchesData(
+          get(coursePath).data,
+          semester,
+          parity
+        );
     }
 
     function courseCatalogEntryMatchesData(course, semester, parity) {
@@ -72,39 +118,82 @@ service cloud.firestore {
         && parity == (semester % 2 == 1 ? 'ganjil' : 'genap');
     }
 
-    function validClass(data) {
+    function semesterMatchesAssignment(semester) {
+      return semester is int
+        && semester > 0
+        && (
+          (semester % 2 == 1
+            && request.auth.token.assistantSemesterParity == 'ganjil')
+          ||
+          (semester % 2 == 0
+            && request.auth.token.assistantSemesterParity == 'genap')
+        );
+    }
+
+    function validClassShape(data) {
       return data.keys().hasAll([
-          'courseId', 'className', 'createdAt', 'semester', 'semesterParity', 'assistantUid'
+          'courseId', 'className', 'createdAt',
+          'semester', 'semesterParity', 'assistantUid'
         ])
         && data.keys().hasOnly([
-          'courseId', 'className', 'createdAt', 'semester', 'semesterParity', 'assistantUid'
+          'courseId', 'className', 'createdAt',
+          'semester', 'semesterParity', 'assistantUid'
         ])
         && data.courseId is string
         && data.className is string
         && data.createdAt is string
+        && data.assistantUid is string;
+    }
+
+    function validClass(data) {
+      return validClassShape(data)
+        && courseMatchesSemester(
+          data.courseId,
+          data.semester,
+          data.semesterParity
+        );
+    }
+
+    function validClassReference(data) {
+      return data.courseId is string
+        && data.className is string
+        && data.createdAt is string
+        && data.semester is int
+        && data.semesterParity in ['ganjil', 'genap']
         && data.assistantUid is string
-        && courseMatchesSemester(data.courseId, data.semester, data.semesterParity);
+        && courseMatchesSemester(
+          data.courseId,
+          data.semester,
+          data.semesterParity
+        );
     }
 
     function assistantOwnsClass(classId) {
+      let classPath = /databases/$(database)/documents/classes/$(classId);
+
       return isAssistant()
-        && assistantOwnsClassData(
-          get(/databases/$(database)/documents/classes/$(classId)).data
-        );
+        && exists(classPath)
+        && assistantOwnsClassData(get(classPath).data);
     }
 
     function assistantOwnsClassData(data) {
       return data.assistantUid == request.auth.uid
         && data.semesterParity == request.auth.token.assistantSemesterParity
         && semesterMatchesAssignment(data.semester)
-        && courseMatchesSemester(data.courseId, data.semester, data.semesterParity);
+        && courseMatchesSemester(
+          data.courseId,
+          data.semester,
+          data.semesterParity
+        );
     }
 
     function praktikanEnrolledInClass(classId) {
+      let enrollmentPath = /databases/$(database)/documents/enrollments/$(classId + '_' + request.auth.uid);
+
       return isPraktikan()
-        && exists(/databases/$(database)/documents/enrollments/$(classId + '_' + request.auth.uid))
-        && get(/databases/$(database)/documents/enrollments/$(classId + '_' + request.auth.uid)).data.praktikanId == request.auth.uid
-        && get(/databases/$(database)/documents/enrollments/$(classId + '_' + request.auth.uid)).data.classId == classId;
+        && exists(enrollmentPath)
+        && get(enrollmentPath).data.praktikanId == request.auth.uid
+        && get(enrollmentPath).data.classId == classId;
     }
 
     function sessionMatchesClass(data) {
@@ -114,12 +203,18 @@ service cloud.firestore {
 
     function sessionMatchesClassById(data, classId) {
       let classPath = /databases/$(database)/documents/classes/$(classId);
-      return sessionMatchesClassData(data, get(classPath).data);
+
+      return exists(classPath)
+        && sessionMatchesClassData(data, get(classPath).data);
     }
 
     function sessionMatchesClassData(data, classData) {
-      return validClass(classData)
-        && data.courseId == classData.courseId
+      return validClassReference(classData)
+        && classFieldsMatch(classData, data);
+    }
+
+    function classFieldsMatch(classData, data) {
+      return data.courseId == classData.courseId
         && data.className == classData.className
         && data.semester == classData.semester
         && data.semesterParity == classData.semesterParity
@@ -127,40 +222,100 @@ service cloud.firestore {
     }
 
     function validSessionTimePair(data) {
-      return (data.startsAt is timestamp
+      return (
+          data.startsAt is timestamp
           && data.endsAt is timestamp
-          && data.endsAt > data.startsAt)
-        || (data.startsAt is string && data.endsAt is string);
+          && data.endsAt > data.startsAt
+        )
+        || (
+          data.startsAt is string
+          && data.endsAt is string
+        );
     }
 
     function validSessionOptionalRefs(data) {
-      return ((!data.keys().hasAny(['lecturerId', 'lecturer']))
-          || (data.lecturerId is string && data.lecturer is string))
-        && ((!data.keys().hasAny(['laboratoryId']))
-          || (data.laboratoryId is string
-            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId))))
-        && ((!data.keys().hasAny(['scheduleId']))
-          || (data.scheduleId is string
-            && exists(/databases/$(database)/documents/schedules/$(data.scheduleId))));
+      return (
+          !data.keys().hasAny(['lecturerId', 'lecturer'])
+          || (data.lecturerId is string && data.lecturer is string)
+        )
+        && (
+          !data.keys().hasAny(['laboratoryId'])
+          || (
+            data.laboratoryId is string
+            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId))
+          )
+        )
+        && (
+          !data.keys().hasAny(['scheduleId'])
+          || (
+            data.scheduleId is string
+            && exists(/databases/$(database)/documents/schedules/$(data.scheduleId))
+          )
+        );
     }
 
-    function validSessionForReference(data) {
+    function validSessionShape(data) {
       return data.keys().hasAll([
-          'classId', 'courseId', 'practicumName', 'className', 'startsAt', 'endsAt',
-          'status', 'semester', 'semesterParity', 'assistantUid'
+          'classId', 'courseId', 'practicumName', 'className',
+          'startsAt', 'endsAt', 'status', 'semester',
+          'semesterParity', 'assistantUid'
         ])
         && data.keys().hasOnly([
-          'classId', 'courseId', 'practicumName', 'className', 'startsAt', 'endsAt',
-          'status', 'semester', 'semesterParity', 'assistantUid', 'lecturerId', 'lecturer',
-          'laboratoryId', 'scheduleId'
+          'classId', 'courseId', 'practicumName', 'className',
+          'startsAt', 'endsAt', 'status', 'semester',
+          'semesterParity', 'assistantUid', 'lecturerId',
+          'lecturer', 'laboratoryId', 'scheduleId'
         ])
+        && data.classId is string
         && data.practicumName is string
         && validSessionTimePair(data)
         && data.status in ['terjadwal', 'dibuka', 'ditutup']
-        && ((!data.keys().hasAny(['lecturerId', 'lecturer']))
-          || (data.lecturerId is string && data.lecturer is string))
-        && ((!data.keys().hasAny(['laboratoryId'])) || data.laboratoryId is string)
-        && ((!data.keys().hasAny(['scheduleId'])) || data.scheduleId is string)
+        && (
+          !data.keys().hasAny(['lecturerId', 'lecturer'])
+          || (data.lecturerId is string && data.lecturer is string)
+        )
+        && (
+          !data.keys().hasAny(['laboratoryId'])
+          || data.laboratoryId is string
+        )
+        && (
+          !data.keys().hasAny(['scheduleId'])
+          || data.scheduleId is string
+        );
+    }
+
+    function validSessionReferenceShape(data) {
+      return data.classId is string
+        && data.courseId is string
+        && data.practicumName is string
+        && data.className is string
+        && data.semester is int
+        && data.semesterParity in ['ganjil', 'genap']
+        && data.assistantUid is string
+        && validSessionTimePair(data)
+        && data.status in ['terjadwal', 'dibuka', 'ditutup']
+        && (
+          !data.keys().hasAny(['lecturerId', 'lecturer'])
+          || (data.lecturerId is string && data.lecturer is string)
+        )
+        && (
+          !data.keys().hasAny(['laboratoryId'])
+          || (
+            data.laboratoryId is string
+            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId))
+          )
+        )
+        && (
+          !data.keys().hasAny(['scheduleId'])
+          || (
+            data.scheduleId is string
+            && exists(/databases/$(database)/documents/schedules/$(data.scheduleId))
+          )
+        );
+    }
+
+    function validSessionForReference(data) {
+      return validSessionReferenceShape(data)
         && sessionMatchesClass(data);
     }
 
@@ -169,17 +324,153 @@ service cloud.firestore {
         && validSessionOptionalRefs(data);
     }
 
+    function assistantOwnsSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+
+      return isAssistant()
+        && exists(sessionPath)
+        && assistantOwnsSessionData(get(sessionPath).data);
+    }
+
+    function assistantOwnsSessionData(session) {
+      let classData = get(
+        /databases/$(database)/documents/classes/$(session.classId)
+      ).data;
+
+      return validSessionShape(session)
+        && validSessionOptionalRefs(session)
+        && validClassShape(classData)
+        && classFieldsMatch(classData, session)
+        && session.assistantUid == request.auth.uid
+        && session.semesterParity == request.auth.token.assistantSemesterParity
+        && assistantOwnsClassData(classData);
+    }
+
+    function asprakSessionInScope(session) {
+      return isAsprak()
+        && ((session.classId is string && asprakHasClassAccess(session.classId))
+          || (session.keys().hasAny(['scheduleId'])
+            && session.scheduleId is string
+            && asprakHasScheduleAccess(session.scheduleId)));
+    }
+
+    function canManageSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return exists(sessionPath) && canManageSessionData(get(sessionPath).data);
+    }
+
+    function canManageSessionData(session) {
+      return (isAssistant() && assistantOwnsSessionData(session))
+        || (isAsprak() && asprakSessionInScope(session) && validSessionShape(session));
+    }
+
+    function sessionUpdateInAssistantScope(existing, incoming) {
+      let classData = get(
+        /databases/$(database)/documents/classes/$(existing.classId)
+      ).data;
+
+      return isAssistant()
+        && existing.assistantUid == request.auth.uid
+        && existing.semesterParity == request.auth.token.assistantSemesterParity
+        && validSessionShape(existing)
+        && validSessionShape(incoming)
+        && validSessionOptionalRefs(existing)
+        && validSessionOptionalRefs(incoming)
+        && validClassShape(classData)
+        && courseMatchesSemester(
+          classData.courseId,
+          classData.semester,
+          classData.semesterParity
+        )
+        && classFieldsMatch(classData, existing)
+        && classFieldsMatch(classData, incoming)
+        && sessionSemesterInScope(incoming)
+        && incoming.classId == existing.classId;
+    }
+
+    function sessionSemesterInScope(data) {
+      return data.assistantUid == request.auth.uid
+        && data.semesterParity == request.auth.token.assistantSemesterParity
+        && semesterMatchesAssignment(data.semester);
+    }
+
+    function validScheduledSessionClientUpdate(existing, incoming) {
+      return existing.status == 'terjadwal'
+        && incoming.status == 'terjadwal'
+        && incoming.startsAt is timestamp
+        && incoming.endsAt is timestamp
+        && incoming.endsAt > incoming.startsAt
+        && validSessionOptionalRefs(incoming)
+        && incoming.classId == existing.classId
+        && incoming.courseId == existing.courseId
+        && incoming.practicumName == existing.practicumName
+        && incoming.className == existing.className
+        && incoming.semester == existing.semester
+        && incoming.semesterParity == existing.semesterParity
+        && incoming.assistantUid == existing.assistantUid
+        && (
+          !existing.keys().hasAny(['lecturerId'])
+          || incoming.lecturerId == existing.lecturerId
+        )
+        && (
+          !existing.keys().hasAny(['lecturer'])
+          || incoming.lecturer == existing.lecturer
+        )
+        && (
+          !existing.keys().hasAny(['scheduleId'])
+          || incoming.scheduleId == existing.scheduleId
+        )
+        && incoming.diff(existing).affectedKeys().hasOnly([
+          'startsAt', 'endsAt', 'laboratoryId',
+          'lecturerId', 'lecturer', 'scheduleId'
+        ]);
+    }
+
+    function validSessionStatusTransition(existing, incoming) {
+      return incoming.diff(existing).affectedKeys().hasOnly(['status'])
+        && (
+          (
+            existing.status == 'terjadwal'
+            && incoming.status == 'dibuka'
+            && existing.startsAt is timestamp
+            && existing.endsAt is timestamp
+            && existing.endsAt > existing.startsAt
+            && existing.endsAt > request.time
+          )
+          ||
+          (
+            existing.status == 'dibuka'
+            && incoming.status == 'ditutup'
+          )
+        );
+    }
+
     function validLaboratory(data) {
       return data.keys().hasAll([
-          'name', 'latitude', 'longitude', 'radius', 'lantai', 'createdAt', 'updatedAt'
+          'name', 'latitude', 'longitude', 'radius',
+          'lantai', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'name', 'latitude', 'longitude', 'radius', 'lantai', 'isActive',
+          'name', 'latitude', 'longitude', 'radius',
+          'lantai', 'isActive', 'courseIds', 'gracePeriodMinutes',
           'createdAt', 'updatedAt'
         ])
-        // isActive optional: dokumen lama belum punya field ini dan harus tetap
-        // bisa dibaca/diedit. Aplikasi menganggap nilai kosong sebagai aktif.
-        && ((!data.keys().hasAny(['isActive'])) || data.isActive is bool)
+        && (
+          !data.keys().hasAny(['isActive'])
+          || data.isActive is bool
+        )
+        && (
+          !data.keys().hasAny(['courseIds'])
+          || (data.courseIds is list && data.courseIds.size() > 0)
+        )
+        && (
+          !data.keys().hasAny(['gracePeriodMinutes'])
+          || (
+            data.gracePeriodMinutes is int
+            && data.gracePeriodMinutes >= 0
+            && data.gracePeriodMinutes <= 9007199254740991
+          )
+        )
         && data.name is string
         && data.name.size() > 0
         && (data.latitude is float || data.latitude is int)
@@ -198,70 +489,164 @@ service cloud.firestore {
         && data.updatedAt is string;
     }
 
-    function assistantOwnsSession(sessionId) {
-      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
-      return isAssistant()
-        && exists(sessionPath)
-        && assistantOwnsSessionData(get(sessionPath).data);
+    function validScheduleShape(data) {
+      return data.keys().hasAll([
+          'classId', 'courseId', 'dayOfWeek', 'startTime',
+          'endTime', 'semesterParity', 'assistantUid'
+        ])
+        && data.keys().hasOnly([
+          'classId', 'courseId', 'dayOfWeek', 'startTime',
+          'endTime', 'semesterParity', 'assistantUid',
+          'laboratoryId', 'room', 'jumlahPertemuan'
+        ])
+        && data.classId is string
+        && data.courseId is string
+        && data.dayOfWeek is int
+        && data.dayOfWeek >= 0
+        && data.dayOfWeek <= 6
+        && data.startTime is string
+        && data.endTime is string
+        && data.semesterParity in ['ganjil', 'genap']
+        && data.assistantUid is string
+        && (
+          (
+            data.keys().hasAny(['laboratoryId'])
+            && data.laboratoryId is string
+            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId))
+          )
+          ||
+          (
+            data.keys().hasAny(['room'])
+            && data.room is string
+          )
+        )
+        && (
+          !data.keys().hasAny(['jumlahPertemuan'])
+          || (
+            data.jumlahPertemuan is int
+            && data.jumlahPertemuan >= 1
+            && data.jumlahPertemuan <= 20
+          )
+        );
     }
 
-    function assistantOwnsSessionData(session) {
-      return validSession(session)
-        && session.assistantUid == request.auth.uid
-        && session.semesterParity == request.auth.token.assistantSemesterParity
-        && assistantOwnsClass(session.classId);
+    function validScheduleMatchesClass(data, classData) {
+      return validClassReference(classData)
+        && data.courseId == classData.courseId
+        && data.semesterParity == classData.semesterParity
+        && data.assistantUid == classData.assistantUid;
     }
 
-    function sessionRecordInAssistantScope(data) {
+    function validSchedule(data) {
+      let classPath = /databases/$(database)/documents/classes/$(data.classId);
+
+      return validScheduleShape(data)
+        && exists(classPath)
+        && validScheduleMatchesClass(data, get(classPath).data);
+    }
+
+    function scheduleRecordInAssistantScope(data) {
+      let classPath = /databases/$(database)/documents/classes/$(data.classId);
+
       return isAssistant()
-        && validSession(data)
+        && validScheduleShape(data)
         && data.assistantUid == request.auth.uid
-        && exists(/databases/$(database)/documents/classes/$(data.classId))
-        && get(/databases/$(database)/documents/classes/$(data.classId)).data.assistantUid == request.auth.uid
-        && get(/databases/$(database)/documents/classes/$(data.classId)).data.semesterParity == request.auth.token.assistantSemesterParity
-        && semesterMatchesAssignment(data.semester);
+        && exists(classPath)
+        && validScheduleMatchesClass(data, get(classPath).data)
+        && semesterMatchesAssignment(get(classPath).data.semester);
     }
 
-    function validScheduledSessionClientUpdate(existing, incoming) {
-      return existing.status == 'terjadwal'
-        && incoming.status == 'terjadwal'
-        && incoming.startsAt is timestamp
-        && incoming.endsAt is timestamp
-        && incoming.endsAt > incoming.startsAt
-        && validSessionOptionalRefs(incoming)
-        && incoming.classId == existing.classId
-        && incoming.courseId == existing.courseId
-        && incoming.practicumName == existing.practicumName
-        && incoming.className == existing.className
-        && incoming.semester == existing.semester
-        && incoming.semesterParity == existing.semesterParity
-        && incoming.assistantUid == existing.assistantUid
-        && (!existing.keys().hasAny(['lecturerId'])
-          || incoming.lecturerId == existing.lecturerId)
-        && (!existing.keys().hasAny(['lecturer'])
-          || incoming.lecturer == existing.lecturer)
-        && (!existing.keys().hasAny(['scheduleId'])
-          || incoming.scheduleId == existing.scheduleId)
-        && incoming.diff(existing).affectedKeys().hasOnly([
-          'startsAt', 'endsAt', 'laboratoryId', 'lecturerId', 'lecturer', 'scheduleId'
-        ]);
+    function validEnrollment(data, enrollmentId) {
+      return data.keys().hasAll([
+          'praktikanId', 'praktikanName', 'studentCode',
+          'classId', 'courseId', 'semester', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'praktikanId', 'praktikanName', 'studentCode',
+          'classId', 'courseId', 'semester', 'createdAt'
+        ])
+        && data.praktikanId is string
+        && data.praktikanName is string
+        && data.studentCode is string
+        && data.classId is string
+        && data.courseId is string
+        && data.semester is int
+        && data.createdAt is string
+        && enrollmentId == data.classId + '_' + data.praktikanId;
     }
 
-    function validSessionStatusTransition(existing, incoming) {
-      return incoming.diff(existing).affectedKeys().hasOnly(['status'])
-        && ((existing.status == 'terjadwal'
-            && incoming.status == 'dibuka'
-            && existing.startsAt is timestamp
-            && existing.endsAt is timestamp
-            && existing.endsAt > existing.startsAt
-            && existing.endsAt > request.time)
-          || (existing.status == 'dibuka' && incoming.status == 'ditutup'));
+    function validDirectory(data) {
+      return data.keys().hasAll([
+          'name', 'studentCode', 'semester', 'semesterParity'
+        ])
+        && data.keys().hasOnly([
+          'name', 'studentCode', 'semester', 'semesterParity'
+        ])
+        && data.name is string
+        && data.studentCode is string
+        && data.semester is int
+        && data.semester > 0
+        && data.semesterParity in ['ganjil', 'genap']
+        && data.semesterParity == (
+          data.semester % 2 == 1 ? 'ganjil' : 'genap'
+        );
+    }
+
+    // --- Distribusi anggota (Khanza) ---
+
+    // Keanggotaan laboratorium: uid + role + laboratoryId + active.
+    // ID dokumen = `${laboratoryId}_${uid}`. Penghapusan bersifat soft-delete
+    // (active=false), sehingga `delete` tidak diizinkan.
+    function validLaboratoryMember(data, memberId) {
+      return data.keys().hasAll([
+          'uid', 'role', 'laboratoryId', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'role', 'laboratoryId', 'active', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.role in ['praktikan', 'asprak']
+        && data.laboratoryId is string
+        && data.active is bool
+        && data.createdAt is string
+        && data.updatedAt is string
+        && memberId == data.laboratoryId + '_' + data.uid
+        && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId));
+    }
+
+    // Penugasan Asprak: scope kelas/jadwal, bukan keanggotaan laboratorium.
+    // ID dokumen = `${laboratoryId}_${uid}`. Soft-delete via active=false.
+    function validAsprakAssignment(data, assignmentId) {
+      return data.keys().hasAll([
+          'uid', 'laboratoryId', 'classIds', 'scheduleIds',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'laboratoryId', 'classIds', 'scheduleIds',
+          'active', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.laboratoryId is string
+        && data.classIds is list
+        && data.scheduleIds is list
+        && data.active is bool
+        && data.createdAt is string
+        && data.updatedAt is string
+        && assignmentId == data.laboratoryId + '_' + data.uid
+        && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId));
     }
 
     function attendanceEnrollmentExists(classId, courseId, semester) {
       let enrollmentId = classId + '_' + request.auth.uid;
       let enrollmentPath = /databases/$(database)/documents/enrollments/$(enrollmentId);
-      return attendanceEnrollmentMatches(get(enrollmentPath).data, classId, courseId, semester);
+
+      return exists(enrollmentPath)
+        && attendanceEnrollmentMatches(
+          get(enrollmentPath).data,
+          classId,
+          courseId,
+          semester
+        );
     }
 
     function attendanceEnrollmentMatches(data, classId, courseId, semester) {
@@ -273,8 +658,13 @@ service cloud.firestore {
 
     function attendanceQrMatches(sessionId, token) {
       let tokenPath = /databases/$(database)/documents/attendanceQrTokens/$(sessionId);
+
       return token is string
-        && attendanceQrTokenMatches(get(tokenPath).data, sessionId, token);
+        && attendanceQrTokenMatches(
+          get(tokenPath).data,
+          sessionId,
+          token
+        );
     }
 
     function attendanceQrTokenMatches(data, sessionId, token) {
@@ -283,43 +673,6 @@ service cloud.firestore {
         && data.revokedAt == null
         && data.expiresAt is timestamp
         && data.expiresAt > request.time;
-    }
-
-    function validAttendanceCreate(data, attendanceId) {
-      let laboratoryPath = /databases/$(database)/documents/laboratories/$(data.laboratoryId);
-      let sessionPath = /databases/$(database)/documents/sessions/$(data.sessionId);
-      return data.keys().hasAll([
-          'sessionId', 'praktikanId', 'praktikanName', 'attendedAt', 'status',
-          'attendanceMethod', 'latitude', 'longitude', 'accuracyMeters', 'distanceMeters',
-          'laboratoryId', 'laboratoryName', 'radiusMeters'
-        ])
-        && data.keys().hasOnly([
-          'sessionId', 'praktikanId', 'praktikanName', 'attendedAt', 'status',
-          'attendanceMethod', 'latitude', 'longitude', 'accuracyMeters', 'distanceMeters',
-          'laboratoryId', 'laboratoryName', 'radiusMeters', 'qrToken'
-        ])
-        && data.sessionId is string
-        && attendanceId == data.sessionId + '_' + request.auth.uid
-        && attendanceProfileMatches(data)
-        && data.attendedAt == request.time
-        && data.status == 'hadir'
-        && data.attendanceMethod in ['location', 'qr']
-        && (data.latitude is float || data.latitude is int)
-        && data.latitude >= -90
-        && data.latitude <= 90
-        && (data.longitude is float || data.longitude is int)
-        && data.longitude >= -180
-        && data.longitude <= 180
-        && (data.accuracyMeters is float || data.accuracyMeters is int)
-        && data.accuracyMeters >= 0
-        && data.accuracyMeters <= 50
-        && (data.distanceMeters is float || data.distanceMeters is int)
-        && data.distanceMeters >= 0
-        && data.radiusMeters is int
-        && data.radiusMeters >= 1
-        && data.radiusMeters <= 500
-        && data.laboratoryId is string
-        && validAttendanceReferences(data, get(laboratoryPath).data, get(sessionPath).data)
     }
 
     function attendanceProfileMatches(data) {
@@ -341,6 +694,10 @@ service cloud.firestore {
 
     function validAttendanceReferences(data, laboratory, session) {
       return validLaboratory(laboratory)
+        && (
+          !laboratory.keys().hasAny(['isActive'])
+          || laboratory.isActive == true
+        )
         && data.laboratoryName == laboratory.name
         && data.radiusMeters == laboratory.radius
         && validSessionForReference(session)
@@ -349,16 +706,73 @@ service cloud.firestore {
         && session.endsAt is timestamp
         && session.startsAt <= request.time
         && session.endsAt > request.time
-        && attendanceEnrollmentExists(session.classId, session.courseId, session.semester)
+        && attendanceEnrollmentExists(
+          session.classId,
+          session.courseId,
+          session.semester
+        )
         && session.laboratoryId == data.laboratoryId
-        && ((data.attendanceMethod == 'location' && !data.keys().hasAny(['qrToken']))
-          || (data.attendanceMethod == 'qr'
+        && (
+          (
+            data.attendanceMethod == 'location'
+            && !data.keys().hasAny(['qrToken'])
+          )
+          ||
+          (
+            data.attendanceMethod == 'qr'
             && data.keys().hasAny(['qrToken'])
-            && attendanceQrMatches(data.sessionId, data.qrToken)));
+            && attendanceQrMatches(data.sessionId, data.qrToken)
+          )
+        );
+    }
+
+    function validAttendanceCreate(data, attendanceId) {
+      let laboratoryPath = /databases/$(database)/documents/laboratories/$(data.laboratoryId);
+      let sessionPath = /databases/$(database)/documents/sessions/$(data.sessionId);
+
+      return data.keys().hasAll([
+          'sessionId', 'praktikanId', 'praktikanName', 'attendedAt',
+          'status', 'attendanceMethod', 'latitude', 'longitude',
+          'accuracyMeters', 'distanceMeters', 'laboratoryId',
+          'laboratoryName', 'radiusMeters'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'praktikanId', 'praktikanName', 'attendedAt',
+          'status', 'attendanceMethod', 'latitude', 'longitude',
+          'accuracyMeters', 'distanceMeters', 'laboratoryId',
+          'laboratoryName', 'radiusMeters', 'qrToken'
+        ])
+        && data.sessionId is string
+        && attendanceId == data.sessionId + '_' + request.auth.uid
+        && attendanceProfileMatches(data)
+        && data.attendedAt == request.time
+        && data.status == 'hadir'
+        && data.attendanceMethod in ['location', 'qr']
+        && (data.latitude is float || data.latitude is int)
+        && data.latitude >= -90
+        && data.latitude <= 90
+        && (data.longitude is float || data.longitude is int)
+        && data.longitude >= -180
+        && data.longitude <= 180
+        && (data.accuracyMeters is float || data.accuracyMeters is int)
+        && data.accuracyMeters >= 0
+        && data.accuracyMeters <= 50
+        && (data.distanceMeters is float || data.distanceMeters is int)
+        && data.distanceMeters >= 0
+        && data.distanceMeters <= data.radiusMeters
+        && data.radiusMeters is int
+        && data.radiusMeters >= 1
+        && data.radiusMeters <= 500
+        && data.laboratoryId is string
+        && validAttendanceReferences(
+          data,
+          get(laboratoryPath).data,
+          get(sessionPath).data
+        );
     }
 
     function validAttendanceCancellation(existing, incoming) {
-      return assistantOwnsSession(existing.sessionId)
+      return canManageSession(existing.sessionId)
         && existing.status == 'hadir'
         && incoming.status == 'dibatalkan'
         && incoming.sessionId == existing.sessionId
@@ -367,8 +781,13 @@ service cloud.firestore {
         && incoming.attendedAt == existing.attendedAt
         && incoming.cancelledAt == request.time
         && incoming.cancelledBy == request.auth.uid
-        && (incoming.cancelReason == null
-          || (incoming.cancelReason is string && incoming.cancelReason.size() <= 300))
+        && (
+          incoming.cancelReason == null
+          || (
+            incoming.cancelReason is string
+            && incoming.cancelReason.size() <= 300
+          )
+        )
         && incoming.diff(existing).affectedKeys().hasOnly([
           'status', 'cancelledAt', 'cancelledBy', 'cancelReason'
         ]);
@@ -376,10 +795,12 @@ service cloud.firestore {
 
     function validAttendanceQr(data, sessionId) {
       return data.keys().hasAll([
-          'sessionId', 'token', 'issuedBy', 'issuedAt', 'expiresAt', 'revokedAt', 'revokedBy'
+          'sessionId', 'token', 'issuedBy', 'issuedAt',
+          'expiresAt', 'revokedAt', 'revokedBy'
         ])
         && data.keys().hasOnly([
-          'sessionId', 'token', 'issuedBy', 'issuedAt', 'expiresAt', 'revokedAt', 'revokedBy'
+          'sessionId', 'token', 'issuedBy', 'issuedAt',
+          'expiresAt', 'revokedAt', 'revokedBy'
         ])
         && data.sessionId == sessionId
         && data.token is string
@@ -393,6 +814,22 @@ service cloud.firestore {
         && data.revokedBy == null;
     }
 
+    function validAttendanceQrIssueForSession(sessionId, data) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      let session = get(sessionPath).data;
+      let classData = get(
+        /databases/$(database)/documents/classes/$(session.classId)
+      ).data;
+
+      return isAssistant()
+        && validSessionReferenceShape(session)
+        && classFieldsMatch(classData, session)
+        && session.assistantUid == request.auth.uid
+        && session.semesterParity == request.auth.token.assistantSemesterParity
+        && session.status == 'dibuka'
+        && validAttendanceQr(data, sessionId);
+    }
+
     function validAttendanceQrRevocation(existing, incoming, sessionId) {
       return assistantOwnsSession(sessionId)
         && existing.sessionId == sessionId
@@ -404,88 +841,41 @@ service cloud.firestore {
         && incoming.expiresAt == existing.expiresAt
         && incoming.revokedAt == request.time
         && incoming.revokedBy == request.auth.uid
-        && incoming.diff(existing).affectedKeys().hasOnly(['revokedAt', 'revokedBy']);
+        && incoming.diff(existing).affectedKeys().hasOnly([
+          'revokedAt', 'revokedBy'
+        ]);
     }
 
-    function validAttendanceQrIssue(sessionId, data) {
+    function validAttendanceQrReissue(existing, incoming, sessionId) {
+      return incoming.sessionId == sessionId
+        && incoming.token != existing.token
+        && incoming.token is string
+        && validAttendanceQrIssueForSession(sessionId, incoming);
+    }
+
+    function praktikanCanReadAttendanceQr(sessionId) {
       let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
-      let session = get(sessionPath).data;
-      return isAssistant()
-        && session.status == 'dibuka'
-        && assistantOwnsSessionData(session)
-        && validAttendanceQr(data, sessionId);
+
+      return exists(sessionPath)
+        && praktikanCanReadAttendanceQrData(get(sessionPath).data);
     }
 
-    function scheduleRecordInAssistantScope(data) {
-      return isAssistant()
-        && data.keys().hasAll([
-          'classId', 'courseId', 'dayOfWeek', 'startTime', 'endTime',
-          'semesterParity', 'assistantUid'
-        ])
-        && data.keys().hasOnly([
-          'classId', 'courseId', 'dayOfWeek', 'startTime', 'endTime',
-          'semesterParity', 'assistantUid', 'laboratoryId', 'room', 'jumlahPertemuan'
-        ])
-        && data.classId is string
-        && data.courseId is string
-        && data.dayOfWeek is int
-        && data.dayOfWeek >= 0
-        && data.dayOfWeek <= 6
-        && data.startTime is string
-        && data.endTime is string
-        && ((data.keys().hasAny(['laboratoryId'])
-            && data.laboratoryId is string
-            && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId)))
-          || (data.keys().hasAny(['room']) && data.room is string))
-        && ((!data.keys().hasAny(['jumlahPertemuan']))
-          || (data.jumlahPertemuan is int
-            && data.jumlahPertemuan >= 1
-            && data.jumlahPertemuan <= 20))
-        && data.assistantUid == request.auth.uid
-        && exists(/databases/$(database)/documents/classes/$(data.classId))
-        && get(/databases/$(database)/documents/classes/$(data.classId)).data.assistantUid == request.auth.uid
-        && get(/databases/$(database)/documents/classes/$(data.classId)).data.semester is int
-        && semesterMatchesAssignment(get(/databases/$(database)/documents/classes/$(data.classId)).data.semester)
-        && data.courseId == get(/databases/$(database)/documents/classes/$(data.classId)).data.courseId
-        && data.semesterParity == get(/databases/$(database)/documents/classes/$(data.classId)).data.semesterParity
-        && courseMatchesSemester(
-          get(/databases/$(database)/documents/classes/$(data.classId)).data.courseId,
-          get(/databases/$(database)/documents/classes/$(data.classId)).data.semester,
-          get(/databases/$(database)/documents/classes/$(data.classId)).data.semesterParity
+    function praktikanCanReadAttendanceQrData(session) {
+      return validSessionForReference(session)
+        && session.status == 'dibuka'
+        && attendanceEnrollmentExists(
+          session.classId,
+          session.courseId,
+          session.semester
         );
     }
 
-    function validEnrollment(data, enrollmentId) {
-      return data.keys().hasAll([
-          'praktikanId', 'praktikanName', 'studentCode', 'classId', 'courseId', 'semester', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'praktikanId', 'praktikanName', 'studentCode', 'classId', 'courseId', 'semester', 'createdAt'
-        ])
-        && data.praktikanId is string
-        && data.praktikanName is string
-        && data.studentCode is string
-        && data.classId is string
-        && data.courseId is string
-        && data.semester is int
-        && data.createdAt is string
-        && enrollmentId == data.classId + '_' + data.praktikanId;
-    }
-
-    function validDirectory(data) {
-      return data.keys().hasAll(['name', 'studentCode', 'semester', 'semesterParity'])
-        && data.keys().hasOnly(['name', 'studentCode', 'semester', 'semesterParity'])
-        && data.name is string
-        && data.studentCode is string
-        && data.semester is int
-        && data.semester > 0
-        && data.semesterParity in ['ganjil', 'genap']
-        && data.semesterParity == (data.semester % 2 == 1 ? 'ganjil' : 'genap');
-    }
-
     match /users/{userId} {
-      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn()
+        && request.auth.uid == userId;
+
       allow list: if false;
+
       allow create: if isSignedIn()
         && request.auth.uid == userId
         && request.resource.data.uid == request.auth.uid
@@ -493,244 +883,461 @@ service cloud.firestore {
         && request.resource.data.authProvider in ['google', 'password']
         && request.resource.data.email is string
         && request.resource.data.name is string
-        && request.resource.data.keys().hasAll(['uid', 'role', 'authProvider', 'email', 'name'])
-        && request.resource.data.keys().hasOnly(['uid', 'role', 'authProvider', 'email', 'name', 'studentCode'])
-        && (!request.resource.data.keys().hasAny(['studentCode']) || request.resource.data.studentCode is string);
+        && request.resource.data.keys().hasAll([
+          'uid', 'role', 'authProvider', 'email', 'name'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'role', 'authProvider', 'email', 'name', 'studentCode'
+        ])
+        && (
+          !request.resource.data.keys().hasAny(['studentCode'])
+          || request.resource.data.studentCode is string
+        );
+
       allow update, delete: if false;
     }
 
     match /courseCatalog/{courseId} {
-      allow read, write: if false;
+      allow read: if isAslab();
+      allow create, update: if isAslab()
+        && validCourseCatalog(request.resource.data, courseId);
+      allow delete: if isAslab();
     }
 
     match /studentDirectory/{praktikanId} {
-      allow get: if (isPraktikan()
+      allow get: if isAslab()
+        || (
+          isPraktikan()
           && request.auth.uid == praktikanId
-          && validDirectory(resource.data))
-        || (isAssistant()
+          && validDirectory(resource.data)
+        )
+        || (
+          isAssistant()
           && validDirectory(resource.data)
           && semesterMatchesAssignment(resource.data.semester)
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity);
-      allow list: if isAssistant()
-        && resource.data.semesterParity == request.auth.token.assistantSemesterParity;
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        );
+
+      allow list: if isAslab()
+        || (
+          isAssistant()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        );
+
       allow create, update, delete: if false;
     }
 
     match /classes/{classId} {
-      allow get: if (isAssistant()
+      allow get: if isAslab()
+        || (
+          isAssistant()
           && validClass(resource.data)
           && resource.data.assistantUid == request.auth.uid
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity)
-        || (praktikanEnrolledInClass(classId) && validClass(resource.data));
-      allow list: if (isAssistant()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || (
+          praktikanEnrolledInClass(classId)
+          && validClass(resource.data)
+        )
+        || (
+          asprakHasClassAccess(classId)
+          && validClass(resource.data)
+        );
+
+      allow list: if isAslab()
+        || (
+          isAssistant()
           && resource.data.assistantUid == request.auth.uid
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity)
-        || praktikanEnrolledInClass(classId);
-      allow create: if validClass(request.resource.data)
-        && isAssistant()
-        && request.resource.data.assistantUid == request.auth.uid
-        && semesterMatchesAssignment(request.resource.data.semester);
-      allow update: if assistantOwnsClass(classId)
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || praktikanEnrolledInClass(classId)
+        || asprakHasClassAccess(classId);
+
+      allow create: if isAslab()
+        && validClass(request.resource.data);
+
+      allow update: if isAslab()
         && validClass(request.resource.data)
         && request.resource.data.assistantUid == resource.data.assistantUid
         && request.resource.data.semester == resource.data.semester
         && request.resource.data.semesterParity == resource.data.semesterParity
         && request.resource.data.courseId == resource.data.courseId
         && request.resource.data.createdAt == resource.data.createdAt;
-      allow delete: if assistantOwnsClass(classId);
+
+      allow delete: if isAslab();
     }
 
     match /schedules/{scheduleId} {
-      allow get: if (isPraktikan()
+      allow get: if isAslab()
+        || (
+          isPraktikan()
           && resource.data.classId is string
-          && praktikanEnrolledInClass(resource.data.classId))
-        || (isAssistant()
+          && praktikanEnrolledInClass(resource.data.classId)
+        )
+        || (
+          isAssistant()
           && scheduleRecordInAssistantScope(resource.data)
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity);
-      allow list: if (isPraktikan()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || asprakHasClassAccess(resource.data.classId)
+        || asprakHasScheduleAccess(scheduleId);
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
           && resource.data.classId is string
-          && praktikanEnrolledInClass(resource.data.classId))
-        || (isAssistant()
+          && praktikanEnrolledInClass(resource.data.classId)
+        )
+        || (
+          isAssistant()
           && resource.data.assistantUid == request.auth.uid
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity);
-      allow create: if scheduleRecordInAssistantScope(request.resource.data);
-      allow update: if scheduleRecordInAssistantScope(resource.data)
-        && scheduleRecordInAssistantScope(request.resource.data);
-      allow delete: if scheduleRecordInAssistantScope(resource.data);
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || asprakHasClassAccess(resource.data.classId)
+        || asprakHasScheduleAccess(scheduleId);
+
+      allow create: if isAslab()
+        && validSchedule(request.resource.data);
+
+      allow update: if isAslab()
+        && validSchedule(request.resource.data)
+        && request.resource.data.classId == resource.data.classId;
+
+      allow delete: if isAslab();
     }
 
     match /sessions/{sessionId} {
-      allow get: if (isPraktikan()
+      allow get: if isAslab()
+        || (
+          isPraktikan()
           && validSession(resource.data)
-          && praktikanEnrolledInClass(resource.data.classId))
-        || (isAssistant()
+          && praktikanEnrolledInClass(resource.data.classId)
+        )
+        || (
+          isAssistant()
           && resource.data.assistantUid == request.auth.uid
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity);
-      allow list: if (isPraktikan()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || (
+          validSession(resource.data)
+          && asprakSessionInScope(resource.data)
+        );
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
           && resource.data.classId is string
-          && praktikanEnrolledInClass(resource.data.classId))
-        || (isAssistant()
+          && praktikanEnrolledInClass(resource.data.classId)
+        )
+        || (
+          isAssistant()
           && resource.data.assistantUid == request.auth.uid
-          && resource.data.semesterParity == request.auth.token.assistantSemesterParity);
-      allow create: if sessionRecordInAssistantScope(request.resource.data)
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || asprakSessionInScope(resource.data);
+
+      allow create: if isAslab()
+        && validSessionShape(request.resource.data)
+        && validSession(request.resource.data)
         && request.resource.data.status == 'terjadwal'
         && request.resource.data.startsAt is timestamp
         && request.resource.data.endsAt is timestamp;
-      allow update: if sessionRecordInAssistantScope(resource.data)
-        && isAssistant()
-        && resource.data.assistantUid == request.auth.uid
-        && resource.data.semesterParity == request.auth.token.assistantSemesterParity
-        && sessionRecordInAssistantScope(request.resource.data)
-        && request.resource.data.startsAt is timestamp
-        && request.resource.data.endsAt is timestamp
-        && (validScheduledSessionClientUpdate(resource.data, request.resource.data)
-          || validSessionStatusTransition(resource.data, request.resource.data));
-      allow delete: if assistantOwnsSession(sessionId);
+
+      allow update: if (
+          isAslab()
+          && validSessionShape(resource.data)
+          && validSessionShape(request.resource.data)
+          && validSession(request.resource.data)
+          && request.resource.data.startsAt is timestamp
+          && request.resource.data.endsAt is timestamp
+          && validScheduledSessionClientUpdate(
+            resource.data,
+            request.resource.data
+          )
+        )
+        || (
+          sessionUpdateInAssistantScope(
+            resource.data,
+            request.resource.data
+          )
+          && request.resource.data.startsAt is timestamp
+          && request.resource.data.endsAt is timestamp
+          && validSessionStatusTransition(
+            resource.data,
+            request.resource.data
+          )
+        );
+
+      allow delete: if isAslab();
     }
 
     match /laboratories/{laboratoryId} {
       allow get, list: if isSignedIn();
-      allow create: if isAssistant() && validLaboratory(request.resource.data);
-      allow update: if isAssistant()
+
+      allow create: if isAslab()
+        && validLaboratory(request.resource.data);
+
+      allow update: if isAslab()
         && validLaboratory(request.resource.data)
         && request.resource.data.createdAt == resource.data.createdAt;
+
       allow delete: if false;
     }
 
     match /enrollments/{enrollmentId} {
-      allow get: if (isPraktikan() && resource == null)
-        || (isPraktikan()
+      allow get: if isAslab()
+        || (
+          isPraktikan()
           && resource.data.praktikanId == request.auth.uid
-          && enrollmentId == resource.data.classId + '_' + request.auth.uid)
-        || (isAssistant()
+          && enrollmentId == resource.data.classId + '_' + request.auth.uid
+        )
+        || (
+          isAssistant()
           && validEnrollment(resource.data, enrollmentId)
-          && assistantOwnsClass(resource.data.classId));
-      allow list: if (isPraktikan()
+          && assistantOwnsClass(resource.data.classId)
+        )
+        || (
+          isAsprak()
+          && validEnrollment(resource.data, enrollmentId)
+          && asprakHasClassAccess(resource.data.classId)
+        );
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
           && resource.data.keys().hasAll(['praktikanId'])
-          && resource.data.praktikanId == request.auth.uid)
-        || (isAssistant()
+          && resource.data.praktikanId == request.auth.uid
+        )
+        || (
+          isAssistant()
           && resource.data.keys().hasAll(['classId'])
           && resource.data.classId is string
-          && assistantOwnsClass(resource.data.classId));
-      allow create: if isAssistant()
-        && validEnrollment(request.resource.data, enrollmentId)
-        && assistantOwnsClass(request.resource.data.classId)
-        && request.resource.data.courseId == get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.courseId
-        && request.resource.data.semester == get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.semester
-        && exists(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId))
-        && validDirectory(get(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)).data)
-        && get(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)).data.semester == request.resource.data.semester
-        && get(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)).data.semesterParity == get(/databases/$(database)/documents/classes/$(request.resource.data.classId)).data.semesterParity
-        && get(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)).data.studentCode == request.resource.data.studentCode
-        && get(/databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)).data.name == request.resource.data.praktikanName
+          && assistantOwnsClass(resource.data.classId)
+        )
+        || (
+          isAsprak()
+          && resource.data.classId is string
+          && asprakHasClassAccess(resource.data.classId)
+        );
+
+      allow create: if validEnrollment(
+          request.resource.data,
+          enrollmentId
+        )
+        && exists(
+          /databases/$(database)/documents/classes/$(request.resource.data.classId)
+        )
+        && exists(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        )
         && exists(userPath(request.resource.data.praktikanId))
-        && get(userPath(request.resource.data.praktikanId)).data.role == 'praktikan';
-      allow delete: if isAssistant()
-        && validEnrollment(resource.data, enrollmentId)
-        && assistantOwnsClass(resource.data.classId);
+        && get(
+          /databases/$(database)/documents/classes/$(request.resource.data.classId)
+        ).data.courseId == request.resource.data.courseId
+        && get(
+          /databases/$(database)/documents/classes/$(request.resource.data.classId)
+        ).data.semester == request.resource.data.semester
+        && validDirectory(get(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        ).data)
+        && get(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        ).data.semester == request.resource.data.semester
+        && get(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        ).data.semesterParity == get(
+          /databases/$(database)/documents/classes/$(request.resource.data.classId)
+        ).data.semesterParity
+        && get(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        ).data.studentCode == request.resource.data.studentCode
+        && get(
+          /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
+        ).data.name == request.resource.data.praktikanName
+        && get(userPath(request.resource.data.praktikanId)).data.role == 'praktikan'
+        && (
+          isAslab()
+          || (
+            isAssistant()
+            && assistantOwnsClass(request.resource.data.classId)
+          )
+        );
+
+      allow delete: if isAslab()
+        || (
+          isAssistant()
+          && validEnrollment(resource.data, enrollmentId)
+          && assistantOwnsClass(resource.data.classId)
+        );
+
       allow update: if false;
     }
 
-    // QR attendance token rules
     match /attendanceQrTokens/{sessionId} {
-      allow get: if assistantOwnsSession(sessionId);
+      allow get: if isAslab()
+        || (
+          isPraktikan()
+          && praktikanCanReadAttendanceQr(sessionId)
+        )
+        || assistantOwnsSession(sessionId);
+
       allow list: if false;
 
-      allow create: if assistantOwnsSession(sessionId)
-        && get(/databases/$(database)/documents/sessions/$(sessionId)).data.status == 'dibuka'
-        && request.resource.data.keys().hasAll([
-          'sessionId', 'tokenHash', 'issuedBy',
-          'issuedAt', 'expiresAt', 'revokedAt', 'revokedBy'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'sessionId', 'tokenHash', 'issuedBy',
-          'issuedAt', 'expiresAt', 'revokedAt', 'revokedBy'
-        ])
-        && request.resource.data.sessionId == sessionId
-        && request.resource.data.tokenHash is string
-        && request.resource.data.tokenHash.size() == 64
-        && request.resource.data.issuedBy == request.auth.uid
-        && request.resource.data.issuedAt is timestamp
-        && request.resource.data.expiresAt is timestamp
-        && request.resource.data.expiresAt > request.resource.data.issuedAt
-        && request.resource.data.revokedAt == null
-        && request.resource.data.revokedBy == null;
+      allow create: if validAttendanceQrIssueForSession(
+        sessionId,
+        request.resource.data
+      );
 
-      allow update: if assistantOwnsSession(sessionId)
-        && resource.data.issuedBy == request.auth.uid
-        && resource.data.revokedAt == null
-        && request.resource.data.revokedAt is timestamp
-        && request.resource.data.revokedBy == request.auth.uid
-        && request.resource.data.diff(resource.data)
-          .affectedKeys().hasOnly(['revokedAt', 'revokedBy']);
+      allow update: if resource != null
+        && (
+          validAttendanceQrRevocation(
+            resource.data,
+            request.resource.data,
+            sessionId
+          )
+          || validAttendanceQrReissue(
+            resource.data,
+            request.resource.data,
+            sessionId
+          )
+        );
 
-      allow delete: if false;
+      allow delete: if isAslab()
+        || assistantOwnsSession(sessionId);
     }
 
     match /attendances/{attendanceId} {
-      allow get: if (isPraktikan() && resource == null)
-        || (isPraktikan()
+      allow get: if isAslab()
+        || (
+          isPraktikan()
+          && resource == null
+        )
+        || (
+          isPraktikan()
           && resource.data.praktikanId == request.auth.uid
-          && attendanceId == resource.data.sessionId + '_' + request.auth.uid)
+          && attendanceId == resource.data.sessionId + '_' + request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
+          && resource.data.praktikanId == request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
+      allow create: if validAttendanceCreate(
+        request.resource.data,
+        attendanceId
+      );
+
+      allow update: if validAttendanceCancellation(
+        resource.data,
+        request.resource.data
+      );
+
+      allow delete: if isAslab()
         || assistantOwnsSession(resource.data.sessionId);
-      allow list: if (isPraktikan() && resource.data.praktikanId == request.auth.uid)
-        || assistantOwnsSession(resource.data.sessionId);
-      allow create: if validAttendanceCreate(request.resource.data, attendanceId);
-      allow update: if validAttendanceCancellation(resource.data, request.resource.data);
-      allow delete: if false;
     }
 
     match /permits/{permitId} {
-      allow get: if (isPraktikan() && resource == null)
-        || (isPraktikan() && resource.data.studentId == request.auth.uid)
-        || assistantOwnsSession(resource.data.sessionId);
-      allow list: if (isPraktikan() && resource.data.studentId == request.auth.uid)
-        || assistantOwnsSession(resource.data.sessionId);
+      allow get: if isAslab()
+        || (
+          isPraktikan()
+          && resource == null
+        )
+        || (
+          isPraktikan()
+          && resource.data.studentId == request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
+          && resource.data.studentId == request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
       allow create: if isPraktikan()
         && request.resource.data.keys().hasAll([
-          'sessionId', 'studentId', 'studentName', 'reason', 'sentiment', 'sentimentSource',
+          'sessionId', 'studentId', 'studentName', 'reason',
           'status', 'createdAt'
         ])
         && request.resource.data.keys().hasOnly([
-          'sessionId', 'studentId', 'studentName', 'reason', 'sentiment', 'sentimentSource',
+          'sessionId', 'studentId', 'studentName', 'reason',
           'status', 'createdAt'
         ])
         && request.resource.data.studentId == request.auth.uid
         && request.resource.data.studentName == get(userPath(request.auth.uid)).data.name
         && request.resource.data.reason is string
-        && request.resource.data.sentiment in ['positif', 'netral', 'negatif']
-        && request.resource.data.sentimentSource in ['model', 'fallback']
         && permitId == request.resource.data.sessionId + '_' + request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt is string
-        && exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId))
-        && validSessionForReference(get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data)
-        && get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status in ['terjadwal', 'dibuka']
-        && get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.endsAt is timestamp
-        && get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.endsAt > request.time
-        && praktikanEnrolledInClass(get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.classId);
+        && exists(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        )
+        && validSessionForReference(get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data)
+        && get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.status in ['terjadwal', 'dibuka']
+        && get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.endsAt is timestamp
+        && get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.endsAt > request.time
+        && praktikanEnrolledInClass(
+          get(
+            /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+          ).data.classId
+        );
+
       allow update: if assistantOwnsSession(resource.data.sessionId)
         && resource.data.status == 'pending'
         && request.resource.data.status in ['approved', 'rejected']
         && request.resource.data.reviewedAt is string
-        && (!request.resource.data.keys().hasAny(['reviewedBy'])
-          || request.resource.data.reviewedBy == get(userPath(request.auth.uid)).data.name)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy']);
-      allow delete: if assistantOwnsSession(resource.data.sessionId);
+        && (
+          !request.resource.data.keys().hasAny(['reviewedBy'])
+          || request.resource.data.reviewedBy == get(userPath(request.auth.uid)).data.name
+        )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'reviewedAt', 'reviewedBy'
+        ]);
+
+      allow delete: if isAslab()
+        || assistantOwnsSession(resource.data.sessionId);
     }
 
     match /reviews/{reviewId} {
-      allow get: if (isPraktikan() && resource == null)
-        || (isPraktikan() && resource.data.studentId == request.auth.uid)
-        || assistantOwnsSession(resource.data.sessionId);
-      allow list: if (isPraktikan() && resource.data.studentId == request.auth.uid)
-        || assistantOwnsSession(resource.data.sessionId);
+      allow get: if isAslab()
+        || (
+          isPraktikan()
+          && resource == null
+        )
+        || (
+          isPraktikan()
+          && resource.data.studentId == request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
+          && resource.data.studentId == request.auth.uid
+        )
+        || canManageSession(resource.data.sessionId);
+
       allow create: if isPraktikan()
         && request.resource.data.keys().hasAll([
-          'sessionId', 'studentId', 'studentName', 'comment', 'sentiment', 'sentimentSource', 'createdAt'
+          'sessionId', 'studentId', 'studentName', 'comment',
+          'sentiment', 'sentimentSource', 'createdAt'
         ])
         && request.resource.data.keys().hasOnly([
-          'sessionId', 'studentId', 'studentName', 'comment', 'sentiment', 'sentimentSource', 'createdAt'
+          'sessionId', 'studentId', 'studentName', 'comment',
+          'sentiment', 'sentimentSource', 'createdAt'
         ])
         && request.resource.data.studentId == request.auth.uid
         && request.resource.data.studentName == get(userPath(request.auth.uid)).data.name
@@ -739,62 +1346,148 @@ service cloud.firestore {
         && request.resource.data.sentimentSource in ['model', 'fallback']
         && request.resource.data.createdAt is string
         && reviewId == request.resource.data.sessionId + '_' + request.auth.uid
-        && exists(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId))
-        && validSessionForReference(get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data)
-        && get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.status == 'ditutup'
-        && praktikanEnrolledInClass(get(/databases/$(database)/documents/sessions/$(request.resource.data.sessionId)).data.classId);
+        && exists(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        )
+        && validSessionForReference(get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data)
+        && get(
+          /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+        ).data.status == 'ditutup'
+        && praktikanEnrolledInClass(
+          get(
+            /databases/$(database)/documents/sessions/$(request.resource.data.sessionId)
+          ).data.classId
+        );
+
       allow update: if false;
-      allow delete: if assistantOwnsSession(resource.data.sessionId);
+
+      allow delete: if isAslab()
+        || assistantOwnsSession(resource.data.sessionId);
     }
 
     match /attendanceArchieve/{archiveId} {
       allow get, list: if isPraktikan()
         && resource.data.keys().hasAll(['praktikanId'])
         && resource.data.praktikanId == request.auth.uid;
+
       allow create, update, delete: if false;
     }
 
-    match /attendanceQrTokens/{sessionId} {
-      allow get: if (isPraktikan()
-          && praktikanCanReadAttendanceQr(sessionId))
-        || assistantOwnsSession(sessionId);
-      allow list: if false;
-      allow create: if validAttendanceQrIssue(sessionId, request.resource.data);
-      allow update: if validAttendanceQrRevocation(resource.data, request.resource.data, sessionId)
-        || validAttendanceQrIssue(sessionId, request.resource.data);
-      allow delete: if false;
-    }
-
-    function praktikanCanReadAttendanceQr(sessionId) {
-      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
-      return praktikanCanReadAttendanceQrData(get(sessionPath).data);
-    }
-
-    function praktikanCanReadAttendanceQrData(session) {
-      return validSession(session)
-        && session.status == 'dibuka'
-        && attendanceEnrollmentExists(session.classId, session.courseId, session.semester);
-    }
-
-    // Token perangkat untuk push notification (S3-SRS-13). Satu dokumen per
-    // instalasi; pemilik hanya boleh menulis token miliknya sendiri. Pengiriman
-    // notifikasi dilakukan backend (Admin SDK), yang tidak terkena aturan ini.
     match /deviceTokens/{installationId} {
-      allow get: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow get: if isSignedIn()
+        && resource.data.uid == request.auth.uid;
+
       allow list: if false;
-      allow create, update: if isSignedIn()
+
+      allow create: if isSignedIn()
         && installationId.matches('^[A-Za-z0-9_-]{16,128}$')
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.platform == 'android'
         && request.resource.data.token is string
         && request.resource.data.token.size() > 0
         && request.resource.data.token.size() <= 4096
-        && request.resource.data.keys().hasAll(['uid','token','platform','updatedAt'])
-        && request.resource.data.keys().hasOnly(['uid','token','platform','updatedAt']);
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+        && request.resource.data.keys().hasAll([
+          'uid', 'token', 'platform', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'token', 'platform', 'updatedAt'
+        ]);
+
+      allow update: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && installationId.matches('^[A-Za-z0-9_-]{16,128}$')
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.platform == 'android'
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0
+        && request.resource.data.token.size() <= 4096
+        && request.resource.data.keys().hasAll([
+          'uid', 'token', 'platform', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'uid', 'token', 'platform', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn()
+        && resource.data.uid == request.auth.uid;
     }
 
-    // Deny every collection that has no explicit policy above.
+    match /scheduleEnrollments/{scheduleEnrollmentId} {
+      allow get, list: if isAslab();
+    }
+
+    match /rosterSignals/{scheduleId} {
+      allow get, list: if isAslab();
+    }
+
+    // --- Distribusi anggota ---
+
+    match /laboratoryMembers/{memberId} {
+      allow get, list: if isAslab();
+      allow create: if isAslab()
+        && validLaboratoryMember(request.resource.data, memberId);
+      allow update: if isAslab()
+        && validLaboratoryMember(request.resource.data, memberId)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    match /asprakDirectory/{asprakUid} {
+      allow get: if isAslab() || (isSignedIn() && request.auth.uid == asprakUid);
+      allow list: if isAslab();
+      allow write: if false;
+    }
+
+    match /asprakAssignments/{assignmentId} {
+      allow get, list: if isAslab()
+        || (isAsprak() && resource.data.uid == request.auth.uid);
+      allow create: if isAslab()
+        && validAsprakAssignment(request.resource.data, assignmentId);
+      allow update: if isAslab()
+        && validAsprakAssignment(request.resource.data, assignmentId)
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+    }
+
+    // Scope turunan Asprak (hanya ditulis backend `syncAsprakAccess` via Admin SDK).
+    match /asprakClassAccess/{accessId} {
+      allow get, list: if isAsprak() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /asprakScheduleAccess/{accessId} {
+      allow get, list: if isAsprak() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // Tagihan dapat dibaca oleh:
+    // 1. Pemilik tagihan (Praktikan, S4-SRS-21)
+    // 2. Aslab (monitoring laporan keuangan, S4-SRS-14)
+    // 3. Asprak/Asisten yang berwenang atas sesi terkait (S4-UI-18, read-only)
+    // Semua penulisan dilakukan backend agar status tidak dapat dimanipulasi client.
+    match /fines/{fineId} {
+      allow get, list: if isAslab()
+        || (isSignedIn() && resource.data.uid == request.auth.uid)
+        || (resource.data.sessionId is string && canManageSession(resource.data.sessionId));
+      allow create, update, delete: if false;
+    }
+
+    // Transaksi pembayaran pribadi hanya dapat dibaca pemiliknya atau Aslab (S4-SRS-14/24/27).
+    // Asprak tidak memiliki akses baca/tulis pada transaksi pembayaran Praktikan.
+    match /payments/{paymentId} {
+      allow get, list: if isAslab()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Audit log hanya dapat dibaca Aslab (monitoring); client dilarang menulis/mengubah.
+    match /paymentAuditLogs/{logId} {
+      allow get, list: if isAslab();
+      allow create, update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

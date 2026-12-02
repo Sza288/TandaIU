@@ -1,10 +1,10 @@
-import { Comfortaa_700Bold } from '@expo-google-fonts/comfortaa/700Bold';
 import { NunitoSans_400Regular } from '@expo-google-fonts/nunito-sans/400Regular';
 import { NunitoSans_600SemiBold } from '@expo-google-fonts/nunito-sans/600SemiBold';
 import { NunitoSans_700Bold } from '@expo-google-fonts/nunito-sans/700Bold';
 import { NunitoSans_800ExtraBold } from '@expo-google-fonts/nunito-sans/800ExtraBold';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider } from '../features/auth/AuthSessionContext';
 import AuthNavigationGate from '../features/auth/AuthNavigationGate';
@@ -25,7 +25,6 @@ function NotificationNavigation(): null {
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
-    Comfortaa_700Bold,
     NunitoSans_400Regular,
     NunitoSans_600SemiBold,
     NunitoSans_700Bold,
@@ -37,6 +36,7 @@ export default function RootLayout() {
   }
 
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <AuthProvider>
       <NotificationRegistration />
       <NotificationNavigation />
@@ -57,6 +57,7 @@ export default function RootLayout() {
             <Stack.Screen name="home" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ title: 'Profil', headerShown: false }} />
             <Stack.Screen name="assistant" options={{ title: 'Asisten', headerShown: false }} />
+            <Stack.Screen name="aslab" options={{ title: 'Aslab', headerShown: false }} />
             <Stack.Screen name="praktikan" options={{ title: 'Praktikan', headerShown: false }} />
             <Stack.Screen name="maps" options={{ title: 'Maps Laboratorium', headerShown: false }} />
             <Stack.Screen name="schedule" options={{ title: 'Jadwal', headerShown: false }} />
@@ -107,6 +108,22 @@ export default function RootLayout() {
               options={{ title: 'Detail Izin', headerShown: false }}
             />
             <Stack.Screen
+              name="praktikan/fines/index"
+              options={{ title: 'Tagihan Denda', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/fines/[fineId]"
+              options={{ title: 'Rincian Tagihan', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/payments/index"
+              options={{ title: 'Riwayat Pembayaran', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/payments/[paymentId]"
+              options={{ title: 'Rincian Pembayaran', headerShown: false }}
+            />
+            <Stack.Screen
               name="assistant/reviews"
               options={{ title: 'Ulasan Praktikan', headerShown: false }}
             />
@@ -115,9 +132,10 @@ export default function RootLayout() {
               options={{ title: 'Ulasan Praktikum', headerShown: false }}
             />
             <Stack.Screen name="auth/login" options={{ headerShown: false }} />
-            <Stack.Screen name="auth/register" options={{ headerShown: false }} />
+            <Stack.Screen name="auth/register" options={{ headerShown: false, animation: 'slide_from_bottom' }} />
           </Stack>
       </AuthNavigationGate>
     </AuthProvider>
+    </GestureHandlerRootView>
   );
 }

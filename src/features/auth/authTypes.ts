@@ -1,4 +1,4 @@
-export const USER_ROLES = ['asisten', 'praktikan'] as const;
+export const USER_ROLES = ['aslab', 'asprak', 'asisten', 'praktikan'] as const;
 
 export type UserRole = (typeof USER_ROLES)[number];
 export type RegistrationRole = 'praktikan' | 'asisten';
@@ -26,8 +26,9 @@ export type AuthSessionState =
 
 export type GuardDecision = 'loading' | 'allow' | 'login' | 'forbidden' | 'error';
 
-export function getDashboardPath(role: UserRole): '/assistant' | '/praktikan' {
-  return role === 'asisten' ? '/assistant' : '/praktikan';
+export function getDashboardPath(role: UserRole): '/aslab' | '/assistant' | '/praktikan' {
+  if (role === 'aslab') return '/aslab';
+  return role === 'asisten' || role === 'asprak' ? '/assistant' : '/praktikan';
 }
 
 export function getAuthNavigationTarget(
@@ -58,7 +59,18 @@ export function getAuthNavigationTarget(
 }
 
 function normalizeDeepLinkPath(path: string | undefined): string | null {
-  return normalizeScheduleDetailPath(path) ?? normalizeAttendancePath(path);
+  return normalizeScheduleDetailPath(path) ?? normalizeAttendancePath(path) ?? normalizeQrCheckinPath(path);
+}
+
+function normalizeQrCheckinPath(path: string | undefined): string | null {
+  if (!path) return null;
+  const match = /^\/praktikan\/qr-checkin\?sessionId=([^&]+)&token=([A-Za-z0-9_-]{43})$/.exec(path);
+  if (!match) return null;
+  try {
+    const sessionId = decodeURIComponent(match[1]);
+    if (!sessionId || sessionId.includes('/')) return null;
+    return `/praktikan/qr-checkin?sessionId=${encodeURIComponent(sessionId)}&token=${match[2]}`;
+  } catch { return null; }
 }
 
 function normalizeScheduleDetailPath(path: string | undefined): string | null {
@@ -92,9 +104,33 @@ function normalizeAttendancePath(path: string | undefined): string | null {
 
 // Dokumen lama sempat menyimpan role 'assistant'; nilai itu tetap diterima saat membaca.
 export function toUserRole(value: unknown): UserRole | null {
+  if (value === 'aslab' || value === 'asprak') return value;
   if (value === 'asisten' || value === 'assistant') return 'asisten';
   if (value === 'praktikan') return 'praktikan';
   return null;
+}
+
+export function requiredRoles(pathname: string): readonly UserRole[] | undefined {
+  if (pathname === '/aslab' || pathname.startsWith('/aslab/')) {
+    return ['aslab'];
+  }
+  if (pathname === '/assistant/manage' || pathname.startsWith('/assistant/manage/')) {
+    return ['aslab'];
+  }
+  if (
+    pathname === '/schedule'
+    || pathname.startsWith('/schedule/')
+    || pathname === '/maps'
+  ) {
+    return ['asisten', 'asprak', 'praktikan'];
+  }
+  if (pathname === '/assistant' || pathname.startsWith('/assistant/')) {
+    return ['asisten', 'asprak'];
+  }
+  if (pathname === '/praktikan' || pathname.startsWith('/praktikan/')) {
+    return ['praktikan'];
+  }
+  return undefined;
 }
 
 export function getGuardDecision(

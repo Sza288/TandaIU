@@ -9,6 +9,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { FINE_STATUS_LABELS, type Fine } from '../features/payment/payment.types';
+import { formatRupiah } from '../features/payment/payment.utils';
+import { resolveStoredLateMinutes } from '../features/assistant/lateAttendance.utils';
 import type { AttendanceRecord } from '../services/attendanceService';
 import { colors, fonts, radius, shadows, spacing } from '../theme';
 import { formatDateTime } from '../utils/format';
@@ -16,11 +19,21 @@ import AttendanceLocationDetails from './AttendanceLocationDetails';
 
 type Props = {
   record: AttendanceRecord | null;
+  fine?: Fine | null;
+  fines?: Fine[];
+  sessionStartsAt?: string;
   onClose: () => void;
   onCancel?: (record: AttendanceRecord, reason: string) => void;
 };
 
-export default function AttendanceDetailModal({ record, onClose, onCancel }: Props) {
+export default function AttendanceDetailModal({
+  record,
+  fine,
+  fines,
+  sessionStartsAt,
+  onClose,
+  onCancel,
+}: Props) {
   const [reason, setReason] = useState('');
 
   const close = () => {
@@ -31,8 +44,21 @@ export default function AttendanceDetailModal({ record, onClose, onCancel }: Pro
   const status = record?.status === 'dibatalkan'
     ? 'Dibatalkan'
     : record?.status === 'izin'
-      ? 'Izin'
+      ? record.excuseReason === 'sakit' ? 'Sakit' : 'Izin'
       : 'Hadir';
+  const linkedFines = fines && fines.length > 0 ? fines : fine ? [fine] : [];
+  const primaryFine = linkedFines[0] ?? null;
+  const storedLateMinutes = record ? resolveStoredLateMinutes(record, primaryFine) : null;
+  const storedGraceDeadlineAt = record?.graceDeadlineAt ?? primaryFine?.graceDeadlineAt;
+  const latenessLabel = record?.status !== 'hadir'
+    ? null
+    : record.lateStatus === 'terlambat'
+      ? storedLateMinutes !== null && storedLateMinutes > 0
+        ? `Terlambat (${storedLateMinutes} menit)`
+        : 'Terlambat'
+      : record.lateStatus === 'tepat_waktu'
+        ? 'Tepat Waktu'
+        : 'Belum dievaluasi backend';
 
   return (
     <Modal
@@ -63,11 +89,75 @@ export default function AttendanceDetailModal({ record, onClose, onCancel }: Pro
             <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
               <View style={styles.identity}>
                 <Text style={styles.name}>{record.praktikanName}</Text>
-                <Text style={styles.meta}>
-                  {record.attendedAt ? formatDateTime(record.attendedAt) : 'Waktu presensi tidak tercatat'}
-                </Text>
                 <Text style={styles.meta}>Status presensi: {status}</Text>
+                {sessionStartsAt ? (
+                  <Text style={styles.meta}>
+                    Waktu mulai sesi: {formatDateTime(sessionStartsAt)}
+                  </Text>
+                ) : null}
+                {record.status === 'hadir' ? (
+                  <Text style={styles.meta}>
+                    Batas toleransi:{' '}
+                    {storedGraceDeadlineAt
+                      ? formatDateTime(storedGraceDeadlineAt)
+                      : 'Belum dievaluasi backend'}
+                  </Text>
+                ) : null}
+                <Text style={styles.meta}>
+                  Waktu check-in:{' '}
+                  {record.attendedAt ? formatDateTime(record.attendedAt) : 'Tidak tercatat'}
+                </Text>
+                {latenessLabel ? (
+                  <Text
+                    style={[
+                      styles.meta,
+                      record.lateStatus === 'terlambat' && styles.lateMeta,
+                    ]}
+                  >
+                    Status keterlambatan: {latenessLabel}
+                  </Text>
+                ) : null}
               </View>
+
+              {linkedFines.length > 0 ? (
+                <View style={styles.fineBox}>
+                  <Text style={styles.auditTitle}>
+                    Detail Tagihan Denda (Read-Only)
+                    {linkedFines.length > 1 ? ` · ${linkedFines.length} tagihan` : ''}
+                  </Text>
+                  {linkedFines.map((item, idx) => (
+                    <View
+                      key={item.id}
+                      style={[styles.fineItem, idx > 0 && styles.fineItemDivider]}
+                    >
+                      <Text style={styles.meta}>Nominal: {formatRupiah(item.amount)}</Text>
+                      <Text style={styles.meta}>
+                        Status tagihan: {FINE_STATUS_LABELS[item.status]}
+                      </Text>
+                      {item.reason ? <Text style={styles.meta}>Alasan: {item.reason}</Text> : null}
+                      {item.createdAt ? (
+                        <Text style={styles.meta}>Diterbitkan: {formatDateTime(item.createdAt)}</Text>
+                      ) : null}
+                      {item.paidAt ? (
+                        <Text style={styles.meta}>Lunas pada: {formatDateTime(item.paidAt)}</Text>
+                      ) : null}
+                      {item.cancelledAt ? (
+                        <Text style={styles.meta}>
+                          Dibatalkan pada: {formatDateTime(item.cancelledAt)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : record.status === 'hadir' && record.lateStatus === 'terlambat' ? (
+                <View style={styles.fineBox}>
+                  <Text style={styles.auditTitle}>Detail Tagihan Denda (Read-Only)</Text>
+                  <Text style={styles.meta}>
+                    Belum ada dokumen tagihan denda untuk keterlambatan ini (nominal K-02 belum
+                    dikonfigurasi di backend atau belum diterbitkan).
+                  </Text>
+                </View>
+              ) : null}
 
               <AttendanceLocationDetails attendance={record} />
 
@@ -189,11 +279,32 @@ const styles = StyleSheet.create({
     fontSize: 11,
     lineHeight: 16,
   },
+  lateMeta: {
+    color: colors.danger,
+    fontFamily: fonts.bold,
+  },
   audit: {
     gap: spacing.xs,
     padding: spacing.md,
     borderRadius: radius.md,
     backgroundColor: colors.warningBg,
+  },
+  fineBox: {
+    gap: spacing.xs,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.primarySofter,
+  },
+  fineItem: {
+    gap: 2,
+  },
+  fineItemDivider: {
+    marginTop: spacing.xs,
+    paddingTop: spacing.xs,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
   auditTitle: {
     color: colors.text,

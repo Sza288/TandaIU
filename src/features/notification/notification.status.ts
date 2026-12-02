@@ -40,3 +40,13 @@ export function getNotificationStatusContent({
 
   return null;
 }
+
+export function getNotificationRegistrationBannerContent(
+  input: NotificationStatusInput,
+): NotificationStatusContent | null {
+  const { status, reason } = input;
+  if (status !== 'denied' && status !== 'error' && !(status === 'idle' && reason?.trim())) {
+    return null;
+  }
+  return getNotificationStatusContent(input);
+}

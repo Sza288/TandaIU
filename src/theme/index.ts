@@ -1,5 +1,5 @@
 export const fonts = {
-  brand: 'Comfortaa_700Bold',
+  brand: 'NunitoSans_700Bold',
   heading: 'NunitoSans_800ExtraBold',
   bold: 'NunitoSans_700Bold',
   semiBold: 'NunitoSans_600SemiBold',
@@ -24,6 +24,12 @@ export const colors = {
   textSecondary: '#6B7280',
   textMuted: '#9CA3AF',
   textOnPrimary: '#FFFFFF',
+
+  ink: '#2B1220',
+  inkSoft: '#6B5560',
+  inkMuted: '#8F7A84',
+  rose300: '#F7B7CE',
+  amber: '#F4B942',
 
   success: '#0E9F6E',
   successBg: '#DCFCE7',

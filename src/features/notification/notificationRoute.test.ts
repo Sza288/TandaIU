@@ -6,7 +6,7 @@ import {
 
 function resolve(
   data: Record<string, unknown> | null | undefined,
-  role: 'asisten' | 'praktikan' | null = 'praktikan',
+  role: 'asisten' | 'asprak' | 'praktikan' | null = 'praktikan',
   isAuthenticated = true,
 ) {
   return resolveNotificationNavigation({ data, role, isAuthenticated });
@@ -14,7 +14,15 @@ function resolve(
 
 describe('notificationRoute', () => {
   it('mendefinisikan kontrak tipe payload', () => {
-    expect(NOTIFICATION_TYPES).toEqual(['session_opened', 'schedule_changed', 'permit_result']);
+    expect(NOTIFICATION_TYPES).toEqual([
+      'session_opened',
+      'schedule_changed',
+      'permit_result',
+      'fine_created',
+      'payment_success',
+      'payment_failed',
+      'payment_action_required',
+    ]);
   });
 
   it('memparse payload dikenal dan membuang ID tidak aman', () => {
@@ -99,6 +107,34 @@ describe('notificationRoute', () => {
     expect(resolve({ type: 'permit_result', permitId: 'perm123' }, 'asisten')).toEqual({
       kind: 'ignore',
     });
+  });
+
+  it('memetakan fine_created ke detail tagihan', () => {
+    expect(resolve({ type: 'fine_created', fineId: 'fine_1-2', sessionId: 'sess1' })).toEqual({
+      kind: 'navigate',
+      href: '/praktikan/fines/fine_1-2',
+    });
+    expect(resolve({ type: 'fine_created', fineId: '../auth/login' })).toEqual({
+      kind: 'navigate',
+      href: '/praktikan/fines',
+    });
+    expect(resolve({ type: 'fine_created', fineId: 'fine1' }, 'asisten')).toEqual({
+      kind: 'ignore',
+    });
+  });
+
+  it('memetakan event pembayaran ke riwayat dengan paymentId opsional', () => {
+    for (const type of ['payment_success', 'payment_failed', 'payment_action_required'] as const) {
+      expect(resolve({ type, paymentId: 'pay_1-2', fineId: 'fine1' })).toEqual({
+        kind: 'navigate',
+        href: '/praktikan/payments?paymentId=pay_1-2',
+      });
+      expect(resolve({ type, paymentId: '../auth/login' })).toEqual({
+        kind: 'navigate',
+        href: '/praktikan/payments',
+      });
+      expect(resolve({ type, paymentId: 'pay1' }, 'asprak')).toEqual({ kind: 'ignore' });
+    }
   });
 
   it('menunda navigasi saat sesi belum autentikasi atau role kosong', () => {

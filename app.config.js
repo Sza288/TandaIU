@@ -8,14 +8,28 @@ const path = require('node:path');
 const googleServicesFile = process.env.GOOGLE_SERVICES_JSON
   ? process.env.GOOGLE_SERVICES_JSON
   : './google-services.json';
+const resolvedGoogleServicesPath = path.resolve(__dirname, googleServicesFile);
+const hasGoogleServicesFile = fs.existsSync(resolvedGoogleServicesPath);
+const isStrictBuild =
+  process.env.EAS_BUILD === 'true'
+  || process.env.CI === 'true'
+  || process.env.NODE_ENV === 'production';
+
+if (!hasGoogleServicesFile) {
+  const message =
+    `[app.config.js] google-services.json tidak ditemukan di "${resolvedGoogleServicesPath}". ` +
+    'Push notification FCM Android tidak akan berfungsi. Sediakan file ./google-services.json atau env GOOGLE_SERVICES_JSON.';
+  if (isStrictBuild) {
+    throw new Error(message);
+  }
+  console.warn(message);
+}
 
 module.exports = ({ config }) => ({
   ...config,
   android: {
     ...config.android,
-    ...(fs.existsSync(path.resolve(__dirname, googleServicesFile))
-      ? { googleServicesFile }
-      : {}),
+    ...(hasGoogleServicesFile ? { googleServicesFile } : {}),
   },
   plugins: [
     ...(config.plugins ?? []),
@@ -31,5 +45,6 @@ module.exports = ({ config }) => ({
         androidGoogleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY,
       },
     ],
+    'expo-sharing',
   ],
 });

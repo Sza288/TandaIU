@@ -1,5 +1,8 @@
 import { getErrorMessage } from '../../utils/errorMessage';
-import { getNotificationStatusContent } from './notification.status';
+import {
+  getNotificationRegistrationBannerContent,
+  getNotificationStatusContent,
+} from './notification.status';
 
 describe('getNotificationStatusContent', () => {
   it('explains denied permission and offers system settings', () => {
@@ -48,5 +51,37 @@ describe('getNotificationStatusContent', () => {
     ['idle', null],
   ] as const)('hides the banner for %s', (status, reason) => {
     expect(getNotificationStatusContent({ status, reason })).toBeNull();
+  });
+});
+
+describe('getNotificationRegistrationBannerContent', () => {
+  it('uses the shared denial content and settings action for denied registration', () => {
+    const statusContent = getNotificationStatusContent({ status: 'denied', reason: null });
+    const bannerContent = getNotificationRegistrationBannerContent({
+      status: 'denied',
+      reason: 'Izin notifikasi ditolak.',
+    });
+
+    expect(bannerContent).toEqual(statusContent);
+    expect(bannerContent?.action).toBe('settings');
+    expect(bannerContent?.message).toContain('Pengaturan');
+  });
+
+  it('keeps retry for registration errors and idle reasons', () => {
+    const reason = getErrorMessage('network').message;
+    expect(getNotificationRegistrationBannerContent({ status: 'error', reason })).toEqual({
+      message: reason,
+      action: 'retry',
+    });
+    expect(
+      getNotificationRegistrationBannerContent({ status: 'idle', reason: 'Izin belum diberikan.' }),
+    ).toEqual({ message: 'Izin belum diberikan.', action: 'retry' });
+  });
+
+  it('does not show the global banner for granted, loading, unsupported, or silent idle', () => {
+    expect(getNotificationRegistrationBannerContent({ status: 'granted', reason: null })).toBeNull();
+    expect(getNotificationRegistrationBannerContent({ status: 'loading', reason: null })).toBeNull();
+    expect(getNotificationRegistrationBannerContent({ status: 'unsupported', reason: null })).toBeNull();
+    expect(getNotificationRegistrationBannerContent({ status: 'idle', reason: null })).toBeNull();
   });
 });

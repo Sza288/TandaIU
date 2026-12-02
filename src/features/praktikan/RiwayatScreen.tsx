@@ -1,59 +1,105 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, Stack } from 'expo-router';
+import { Stack } from 'expo-router';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import PracticumIcon from '../../components/PracticumIcon';
-import ScreenHeader from '../../components/ScreenHeader';
+import BottomNav from '../../components/BottomNav';
 import { usePraktikanAttendance } from '../../hooks/useAttendanceRecords';
 import { useSessions } from '../../hooks/useSessions';
 import { useAuthSession } from '../auth/AuthSessionContext';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
-import { formatDateTime, getInitials } from '../../utils/format';
+import { colors, fonts, radius, spacing } from '../../theme';
+import { formatDateTime } from '../../utils/format';
 import { deriveRiwayat, RiwayatRecord } from './praktikan.utils';
 import { getAuthenticatedPraktikanIdentity } from './authenticatedIdentity';
 
+type StatusFilter = 'semua' | 'hadir' | 'izin';
+
 export default function RiwayatScreen() {
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('semua');
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
   const attendanceResult = usePraktikanAttendance(profile?.uid);
   const sessionResult = useSessions();
-  const records = deriveRiwayat(
-    attendanceResult.data,
-    sessionResult.data,
-    profile?.uid ?? null,
+  const records = useMemo(
+    () => deriveRiwayat(attendanceResult.data, sessionResult.data, profile?.uid ?? null),
+    [attendanceResult.data, profile?.uid, sessionResult.data],
   );
   const loading = attendanceResult.loading || sessionResult.loading;
   const error = attendanceResult.error ?? sessionResult.error;
 
-  const handleBack = () => {
-    if (router.canGoBack()) {
-      router.back();
-      return;
-    }
-    router.replace('/praktikan');
-  };
+  const hadirCount = useMemo(
+    () => records.filter((item) => item.attendance.status === 'hadir').length,
+    [records],
+  );
+  const izinCount = useMemo(
+    () => records.filter((item) => item.attendance.status === 'izin').length,
+    [records],
+  );
+  const filteredRecords = useMemo(
+    () => (statusFilter === 'semua'
+      ? records
+      : records.filter((item) => item.attendance.status === statusFilter)),
+    [records, statusFilter],
+  );
+
+  const filterOptions: { key: StatusFilter; label: string }[] = [
+    { key: 'semua', label: `Semua (${records.length})` },
+    { key: 'hadir', label: `Hadir (${hadirCount})` },
+    { key: 'izin', label: `Izin (${izinCount})` },
+  ];
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
-      <ScreenHeader
-        title="Riwayat Presensi"
-        eyebrow="Peran Praktikan"
-        onBack={handleBack}
-      />
 
       <ScrollView
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
+        <View style={styles.header}>
+          <Text style={styles.title}>Riwayat</Text>
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>{filteredRecords.length} catatan</Text>
+          </View>
+        </View>
+
+        {activePraktikan && !loading && !error ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterStrip}
+          >
+            {filterOptions.map((item) => {
+              const selected = statusFilter === item.key;
+              return (
+                <Pressable
+                  key={item.key}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => setStatusFilter(item.key)}
+                  style={({ pressed }) => [
+                    styles.filterPill,
+                    selected && styles.filterPillSelected,
+                    pressed && !selected && styles.filterPillPressed,
+                  ]}
+                >
+                  <Text style={[styles.filterPillText, selected && styles.filterPillTextSelected]}>
+                    {item.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+
         {!activePraktikan ? (
           <EmptyState
             icon="person-outline"
@@ -61,64 +107,70 @@ export default function RiwayatScreen() {
             description="Data profil akun belum tersedia. Coba muat ulang sesi atau masuk kembali."
           />
         ) : loading ? (
-          <View style={styles.loadingState}>
+          <View style={styles.stateCard}>
             <ActivityIndicator color={colors.primary} />
-            <Text style={styles.loadingText}>Memuat riwayat presensi dari Firestore...</Text>
+            <Text style={styles.stateText}>Memuat riwayat presensi...</Text>
           </View>
         ) : error ? (
           <EmptyState
             icon="cloud-offline-outline"
-            title="Riwayat presensi tidak dapat dimuat"
+            title="Riwayat tidak dapat dimuat"
             description={error}
-            actionLabel="Coba Lagi"
+            danger
+            actionLabel="Coba lagi"
             onAction={() => {
               attendanceResult.retry();
               sessionResult.retry();
             }}
           />
-        ) : records.length === 0 ? (
+        ) : filteredRecords.length === 0 ? (
           <EmptyState
             icon="time-outline"
-            title="Belum ada riwayat presensi"
-            description={`${
-              activePraktikan?.name ?? 'Praktikan ini'
-            } belum memiliki catatan presensi di Firestore. Presensi yang berhasil dicatat akan muncul di sini secara realtime.`}
+            title={
+              statusFilter === 'semua'
+                ? 'Belum ada riwayat presensi'
+                : `Belum ada catatan ${statusFilter}`
+            }
+            description={
+              statusFilter === 'semua'
+                ? 'Presensi yang berhasil kamu catat akan tampil di sini secara realtime.'
+                : 'Coba pilih filter lain untuk melihat catatan presensi lainnya.'
+            }
           />
         ) : (
-          <>
-            <View style={styles.summaryCard}>
-              <View style={styles.summaryAvatar}>
-                <Text style={styles.summaryInitial}>
-                  {activePraktikan ? getInitials(activePraktikan.name) : '?'}
-                </Text>
+          <View style={styles.groupedCard}>
+            <View style={styles.groupedHeader}>
+              <View style={styles.groupedHeaderLeft}>
+                <Ionicons name="time" size={14} color={colors.primary} />
+                <Text style={styles.groupedHeaderTitle}>Catatan presensi</Text>
               </View>
-              <View style={styles.summaryCopy}>
-                <Text style={styles.summaryName} numberOfLines={1}>
-                  {activePraktikan?.name ?? 'Praktikan'}
-                </Text>
-                <Text style={styles.summaryMeta}>
-                  {records.length} catatan kehadiran
-                </Text>
+              <View style={styles.headerCountPill}>
+                <Text style={styles.headerCountText}>{filteredRecords.length}</Text>
               </View>
             </View>
 
-            <View style={styles.list}>
-              {records.map(({ attendance, session }) => (
-                <HistoryCard
-                  key={`${attendance.sessionId}-${attendance.praktikanId}`}
-                  attendance={attendance}
-                  session={session}
-                />
-              ))}
-            </View>
-          </>
+            {filteredRecords.map(({ attendance, session }, index) => (
+              <HistoryRow
+                key={`${attendance.sessionId}-${attendance.praktikanId}`}
+                attendance={attendance}
+                session={session}
+                bordered={index > 0}
+              />
+            ))}
+          </View>
         )}
       </ScrollView>
+
+      <BottomNav />
     </SafeAreaView>
   );
 }
 
-function HistoryCard({ attendance, session }: RiwayatRecord) {
+function HistoryRow({
+  attendance,
+  session,
+  bordered,
+}: RiwayatRecord & { bordered?: boolean }) {
   const isExcused = attendance.status === 'izin';
   const statusLabel = isExcused ? 'Izin' : 'Hadir';
   const excuseLabel = attendance.excuseReason === 'sakit'
@@ -128,46 +180,32 @@ function HistoryCard({ attendance, session }: RiwayatRecord) {
       : undefined;
 
   return (
-    <View style={styles.card}>
-      <View style={styles.cardTop}>
-        <View style={styles.iconWrap}>
-          <PracticumIcon practicumName={session?.practicumName ?? ''} size={22} />
-        </View>
-        <View style={styles.cardCopy}>
-          <Text style={styles.cardTitle} numberOfLines={2}>
-            {session?.practicumName ?? 'Sesi tidak ditemukan'}
-          </Text>
-          <Text style={styles.cardClass}>
-            Kelas {session?.className ?? '-'}
-          </Text>
-        </View>
+    <View style={[styles.row, bordered && styles.rowBorder]}>
+      <View style={[styles.rowIcon, isExcused && styles.rowIconIzin]}>
+        <Ionicons
+          name={isExcused ? 'document-text-outline' : 'checkmark-done-outline'}
+          size={18}
+          color={isExcused ? colors.warning : colors.primary}
+        />
       </View>
 
-      <View style={styles.metaRow}>
-        <View style={styles.timeItem}>
-          <Ionicons name="time-outline" size={15} color={colors.primary} />
-          <Text style={styles.timeText}>{formatDateTime(attendance.attendedAt)}</Text>
-        </View>
-        <View
-          style={[
-            styles.statusBadge,
-            isExcused ? styles.statusIzin : styles.statusHadir,
-          ]}
-        >
-          <Text
-            style={[
-              styles.statusText,
-              isExcused ? styles.statusTextIzin : styles.statusTextHadir,
-            ]}
-          >
-            {statusLabel}
-          </Text>
-        </View>
+      <View style={styles.rowCopy}>
+        <Text style={styles.rowTitle} numberOfLines={2}>
+          {session?.practicumName ?? 'Sesi tidak ditemukan'}
+        </Text>
+        <Text style={styles.rowMeta} numberOfLines={1}>
+          Kelas {session?.className ?? '-'} · {formatDateTime(attendance.attendedAt)}
+        </Text>
+        {isExcused && excuseLabel ? (
+          <Text style={styles.excuseText}>Keterangan: {excuseLabel}</Text>
+        ) : null}
       </View>
 
-      {isExcused && excuseLabel ? (
-        <Text style={styles.excuseText}>Keterangan: {excuseLabel}</Text>
-      ) : null}
+      <View style={[styles.statusBadge, isExcused ? styles.statusIzin : styles.statusHadir]}>
+        <Text style={[styles.statusText, isExcused ? styles.statusTextIzin : styles.statusTextHadir]}>
+          {statusLabel}
+        </Text>
+      </View>
     </View>
   );
 }
@@ -176,32 +214,40 @@ function EmptyState({
   icon,
   title,
   description,
+  danger,
   actionLabel,
   onAction,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
   title: string;
   description: string;
+  danger?: boolean;
   actionLabel?: string;
   onAction?: () => void;
 }) {
   return (
-    <View style={styles.emptyCard}>
-      <View style={styles.emptyIcon}>
-        <Ionicons name={icon} size={26} color={colors.primary} />
+    <View style={styles.stateCard}>
+      <View style={[styles.stateIconCircle, danger && styles.stateIconCircleDanger]}>
+        <Ionicons
+          name={icon}
+          size={22}
+          color={danger ? colors.danger : colors.primaryDark}
+        />
       </View>
-      <Text style={styles.emptyTitle}>{title}</Text>
-      <Text style={styles.emptyDescription}>{description}</Text>
+      <Text style={styles.stateTitle}>{title}</Text>
+      <Text style={styles.stateText}>{description}</Text>
       {actionLabel && onAction ? (
-        <TouchableOpacity
-          style={styles.emptyAction}
-          onPress={onAction}
-          activeOpacity={0.85}
+        <Pressable
           accessibilityRole="button"
-          accessibilityLabel={actionLabel}
+          onPress={onAction}
+          style={({ pressed }) => [styles.retryPill, pressed && styles.retryPillPressed]}
         >
-          <Text style={styles.emptyActionText}>{actionLabel}</Text>
-        </TouchableOpacity>
+          {({ pressed }) => (
+            <Text style={[styles.retryPillText, pressed && styles.retryPillTextPressed]}>
+              {actionLabel}
+            </Text>
+          )}
+        </Pressable>
       ) : null}
     </View>
   );
@@ -210,207 +256,214 @@ function EmptyState({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   content: {
-    flexGrow: 1,
-    alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
     paddingBottom: spacing.xxxl,
+    gap: spacing.lg,
   },
-  loadingState: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.xxxl,
-  },
-  loadingText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  summaryCard: {
-    width: '100%',
-    maxWidth: 720,
+  header: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  summaryAvatar: {
-    width: 48,
-    height: 48,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySoft,
-  },
-  summaryInitial: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 16,
-  },
-  summaryCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  summaryName: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 15,
-  },
-  summaryMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-  },
-  list: {
-    width: '100%',
-    maxWidth: 720,
-    gap: spacing.md,
-  },
-  card: {
-    width: '100%',
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.md,
-  },
-  iconWrap: {
-    width: 42,
-    height: 42,
-    borderRadius: radius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.primarySofter,
-  },
-  cardCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 15,
-    lineHeight: 20,
-  },
-  cardClass: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    gap: spacing.md,
   },
-  timeItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexShrink: 1,
-    minWidth: 0,
-    gap: spacing.xs,
+  title: {
+    color: colors.primary,
+    fontFamily: fonts.heading,
+    fontSize: 27,
+    lineHeight: 33,
+    letterSpacing: -0.5,
   },
-  timeText: {
-    flexShrink: 1,
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-  },
-  statusBadge: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
+  countBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
     borderRadius: radius.pill,
-  },
-  statusHadir: {
-    backgroundColor: colors.successBg,
-  },
-  statusIzin: {
-    backgroundColor: colors.warningBg,
-  },
-  statusText: {
-    fontFamily: fonts.bold,
-    fontSize: 11,
-  },
-  statusTextHadir: {
-    color: colors.success,
-  },
-  statusTextIzin: {
-    color: colors.warning,
-  },
-  excuseText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  emptyCard: {
-    width: '100%',
-    maxWidth: 560,
-    alignSelf: 'center',
-    alignItems: 'center',
-    gap: spacing.sm,
-    marginTop: spacing.xl,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  emptyIcon: {
-    width: 52,
-    height: 52,
-    marginBottom: spacing.xs,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: colors.primarySofter,
   },
-  emptyTitle: {
-    color: colors.primaryDeep,
+  countBadgeText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  filterStrip: {
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  filterPill: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    backgroundColor: '#FDF2F6',
+    borderWidth: 1,
+    borderColor: '#F5D6E3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterPillSelected: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  filterPillPressed: { backgroundColor: colors.primarySofter },
+  filterPillText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 12.5,
+  },
+  filterPillTextSelected: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+  },
+  groupedCard: {
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#F6D5E2',
+    overflow: 'hidden',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  groupedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 11,
+    backgroundColor: '#FDF0F5',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F6DCE7',
+  },
+  groupedHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  groupedHeaderTitle: {
+    color: colors.primaryDark,
     fontFamily: fonts.heading,
-    fontSize: 18,
+    fontSize: 14,
+  },
+  headerCountPill: {
+    minWidth: 24,
+    height: 22,
+    paddingHorizontal: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCountText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
+    backgroundColor: colors.surface,
+  },
+  rowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: '#F7E6EE',
+  },
+  rowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rowIconIzin: {
+    backgroundColor: colors.warningBg,
+  },
+  rowCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  rowTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+    lineHeight: 19,
+  },
+  rowMeta: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  excuseText: {
+    color: colors.warning,
+    fontFamily: fonts.semiBold,
+    fontSize: 11.5,
+  },
+  statusBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radius.pill,
+  },
+  statusHadir: { backgroundColor: colors.successBg },
+  statusIzin: { backgroundColor: colors.warningBg },
+  statusText: { fontFamily: fonts.bold, fontSize: 11.5 },
+  statusTextHadir: { color: colors.success },
+  statusTextIzin: { color: colors.warning },
+  stateCard: {
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+    borderRadius: 22,
+    backgroundColor: '#FAF6F8',
+  },
+  stateIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  stateIconCircleDanger: {
+    backgroundColor: colors.dangerBg,
+  },
+  stateTitle: {
+    color: colors.ink,
+    fontFamily: fonts.bold,
+    fontSize: 15,
     textAlign: 'center',
   },
-  emptyDescription: {
-    color: colors.textSecondary,
+  stateText: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
   },
-  emptyAction: {
-    marginTop: spacing.sm,
-    paddingVertical: spacing.md,
+  retryPill: {
+    marginTop: spacing.xs,
+    minHeight: 40,
     paddingHorizontal: spacing.xl,
-    borderRadius: radius.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryPillPressed: {
     backgroundColor: colors.primary,
+    transform: [{ scale: 0.96 }],
   },
-  emptyActionText: {
-    color: colors.textOnPrimary,
-    fontFamily: fonts.bold,
-    fontSize: 13,
-  },
+  retryPillText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  retryPillTextPressed: { color: colors.textOnPrimary },
 });

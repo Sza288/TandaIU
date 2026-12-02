@@ -1,9 +1,12 @@
-﻿import {
+import { getErrorMessage } from '../../utils/errorMessage';
+import {
   DEVICE_INSTALLATION_ID_STORAGE_KEY,
   DEVICE_PUSH_TOKEN_COLLECTION,
   buildDeviceTokenDocId,
   buildDeviceTokenPayload,
   createNotificationRegistrationResult,
+  getNotificationErrorKind,
+  getNotificationFailureReason,
   isValidDeviceInstallationId,
   isValidPushToken,
   normalizeNotificationPlatform,
@@ -111,5 +114,36 @@ describe('notification utils', () => {
   it('exposes stable notification constants', () => {
     expect(DEVICE_PUSH_TOKEN_COLLECTION).toBe('deviceTokens');
     expect(DEVICE_INSTALLATION_ID_STORAGE_KEY).toBe('tandaiu.notification.installationId');
+  });
+});
+
+describe('getNotificationFailureReason', () => {
+  it('uses shared messages for coded Firebase errors', () => {
+    expect(getNotificationFailureReason({ code: 'network-request-failed' })).toBe(
+      getErrorMessage('network').message,
+    );
+    expect(getNotificationFailureReason({ code: 'unavailable' })).toBe(
+      getErrorMessage('unavailable').message,
+    );
+    expect(getNotificationFailureReason({ code: 'permission-denied' })).toBe(
+      getErrorMessage('permission').message,
+    );
+  });
+
+  it('maps uncoded network, timeout, token, and permission messages', () => {
+    expect(getNotificationErrorKind(new Error('Network request failed'))).toBe('network');
+    expect(getNotificationErrorKind({ message: 'Operation timed out' })).toBe('timeout');
+    expect(getNotificationErrorKind('Token FCM tidak tersedia')).toBe('token-unavailable');
+    expect(getNotificationErrorKind(new Error('Izin notifikasi ditolak'))).toBe(
+      'notification-permission',
+    );
+    expect(getNotificationFailureReason(new Error('Network request failed'))).toBe(
+      getErrorMessage('network').message,
+    );
+  });
+
+  it('falls back to the shared unknown message', () => {
+    expect(getNotificationErrorKind(new Error('kegagalan tanpa kode'))).toBe('unknown');
+    expect(getNotificationFailureReason(undefined)).toBe(getErrorMessage('unknown').message);
   });
 });

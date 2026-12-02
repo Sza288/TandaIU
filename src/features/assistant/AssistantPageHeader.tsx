@@ -3,12 +3,12 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 
 type Props = {
-  eyebrow: string;
+  eyebrow?: string;
   title: string;
   onBack: () => void;
 };
 
-export default function AssistantPageHeader({ eyebrow, title, onBack }: Props) {
+export default function AssistantPageHeader({ title, onBack }: Props) {
   return (
     <View style={styles.container}>
       <View style={styles.topRow}>
@@ -22,7 +22,6 @@ export default function AssistantPageHeader({ eyebrow, title, onBack }: Props) {
           <Ionicons name="chevron-back" size={20} color={colors.primaryDeep} />
         </TouchableOpacity>
         <View style={styles.heading}>
-          <Text style={styles.eyebrow}>{eyebrow.toUpperCase()}</Text>
           <Text style={styles.title}>{title}</Text>
         </View>
         <View style={styles.balance} />

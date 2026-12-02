@@ -1,6 +1,15 @@
 import type { UserRole } from '../auth/authTypes';
+import { fineDetailHref, paymentHistoryHref } from '../payment/paymentRoutes';
 
-export const NOTIFICATION_TYPES = ['session_opened', 'schedule_changed', 'permit_result'] as const;
+export const NOTIFICATION_TYPES = [
+  'session_opened',
+  'schedule_changed',
+  'permit_result',
+  'fine_created',
+  'payment_success',
+  'payment_failed',
+  'payment_action_required',
+] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
@@ -8,6 +17,13 @@ export type ParsedNotificationPayload =
   | { type: 'session_opened'; sessionId: string | null }
   | { type: 'schedule_changed'; scheduleId: string | null }
   | { type: 'permit_result'; permitId: string | null }
+  | { type: 'fine_created'; fineId: string | null; sessionId: string | null }
+  | {
+    type: 'payment_success' | 'payment_failed' | 'payment_action_required';
+    paymentId: string | null;
+    fineId: string | null;
+    sessionId: string | null;
+  }
   | { type: 'unknown' };
 
 export type NotificationNavigationTarget =
@@ -42,6 +58,25 @@ export function parseNotificationPayload(
   if (type === 'permit_result') {
     return { type, permitId: readSafeId(data.permitId) };
   }
+  if (type === 'fine_created') {
+    return {
+      type,
+      fineId: readSafeId(data.fineId),
+      sessionId: readSafeId(data.sessionId),
+    };
+  }
+  if (
+    type === 'payment_success'
+    || type === 'payment_failed'
+    || type === 'payment_action_required'
+  ) {
+    return {
+      type,
+      paymentId: readSafeId(data.paymentId),
+      fineId: readSafeId(data.fineId),
+      sessionId: readSafeId(data.sessionId),
+    };
+  }
   return { type: 'unknown' };
 }
 
@@ -67,7 +102,16 @@ export function resolveNotificationNavigation(
       : navigate('/schedule');
   }
   if (input.role !== 'praktikan') return { kind: 'ignore' };
-  return payload.permitId
-    ? navigate(`/praktikan/permit/${encodeURIComponent(payload.permitId)}`)
-    : navigate('/praktikan/permit');
+
+  if (payload.type === 'permit_result') {
+    return payload.permitId
+      ? navigate(`/praktikan/permit/${encodeURIComponent(payload.permitId)}`)
+      : navigate('/praktikan/permit');
+  }
+  if (payload.type === 'fine_created') {
+    return payload.fineId
+      ? navigate(fineDetailHref(payload.fineId))
+      : navigate('/praktikan/fines');
+  }
+  return navigate(paymentHistoryHref(payload.paymentId));
 }

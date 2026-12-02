@@ -2,6 +2,8 @@ import {
   getAuthNavigationTarget,
   getDashboardPath,
   getGuardDecision,
+  requiredRoles,
+  toUserRole,
   type AuthSessionState,
 } from '../features/auth/authTypes';
 
@@ -64,6 +66,13 @@ describe('protected route access decisions', () => {
     ).toBe(deepLink);
   });
 
+  it('preserves a QR check-in token through login', () => {
+    const deepLink = `/praktikan/qr-checkin?sessionId=session-42&token=${'A'.repeat(43)}`;
+    expect(getAuthNavigationTarget({ status: 'unauthenticated' }, '/praktikan/qr-checkin', deepLink))
+      .toBe(`/auth/login?returnTo=${encodeURIComponent(deepLink)}`);
+    expect(getAuthNavigationTarget(praktikanSession, '/auth/login', deepLink)).toBe(deepLink);
+  });
+
   it('uses the role dashboard for ordinary login and rejects unsafe continuation routes', () => {
     expect(getAuthNavigationTarget(praktikanSession, '/auth/login')).toBe('/praktikan');
     expect(
@@ -111,6 +120,14 @@ describe('protected route access decisions', () => {
   it('maps each verified role to its existing dashboard route', () => {
     expect(getDashboardPath('praktikan')).toBe('/praktikan');
     expect(getDashboardPath('asisten')).toBe('/assistant');
+    expect(getDashboardPath('asprak')).toBe('/assistant');
+    expect(getDashboardPath('aslab')).toBe('/aslab');
+  });
+
+  it('does not promote legacy assistant roles to Aslab', () => {
+    expect(toUserRole('aslab')).toBe('aslab');
+    expect(toUserRole('asisten')).toBe('asisten');
+    expect(toUserRole('assistant')).toBe('asisten');
   });
 
   it('keeps the guard loading until the auth check finishes', () => {
@@ -133,5 +150,42 @@ describe('protected route access decisions', () => {
     expect(
       getGuardDecision({ status: 'error', message: 'Profil tidak dapat dimuat.' }),
     ).toBe('error');
+  });
+
+  it('restricts all /assistant/manage* routes exclusively to aslab', () => {
+    const managePaths = [
+      '/assistant/manage',
+      '/assistant/manage/class-form',
+      '/assistant/manage/schedule-form',
+      '/assistant/manage/session-form',
+      '/assistant/manage/schedule-generate',
+      '/assistant/manage/laboratory-form',
+      '/assistant/manage/enrollments',
+    ];
+    for (const path of managePaths) {
+      const roles = requiredRoles(path);
+      expect(roles).toEqual(['aslab']);
+      expect(
+        getGuardDecision(
+          { status: 'authenticated', profile: { ...praktikanSession.profile, role: 'aslab' } },
+          roles,
+        ),
+      ).toBe('allow');
+      expect(
+        getGuardDecision(
+          { status: 'authenticated', profile: { ...praktikanSession.profile, role: 'asprak' } },
+          roles,
+        ),
+      ).toBe('forbidden');
+      expect(
+        getGuardDecision(
+          { status: 'authenticated', profile: { ...praktikanSession.profile, role: 'asisten' } },
+          roles,
+        ),
+      ).toBe('forbidden');
+      expect(getGuardDecision(praktikanSession, roles)).toBe('forbidden');
+    }
+    expect(requiredRoles('/assistant')).toEqual(['asisten', 'asprak']);
+    expect(requiredRoles('/assistant/permits')).toEqual(['asisten', 'asprak']);
   });
 });

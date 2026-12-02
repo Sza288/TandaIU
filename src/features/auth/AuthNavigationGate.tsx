@@ -5,27 +5,18 @@ import ProtectedRoute from '../../components/ProtectedRoute';
 import { colors, fonts, spacing } from '../../theme';
 import { getAuthErrorMessage, signOut } from '../../services/authService';
 import { useAuthSession, useRefreshAuthSession } from './AuthSessionContext';
-import { getAuthNavigationTarget, type UserRole } from './authTypes';
+import { getAuthNavigationTarget, requiredRoles } from './authTypes';
 
 type AuthNavigationGateProps = {
   children: ReactNode;
 };
-
-function requiredRoles(pathname: string): readonly UserRole[] | undefined {
-  if (pathname === '/assistant' || pathname.startsWith('/assistant/')) {
-    return ['asisten'];
-  }
-  if (pathname === '/praktikan' || pathname.startsWith('/praktikan/')) {
-    return ['praktikan'];
-  }
-  return undefined;
-}
 
 export default function AuthNavigationGate({ children }: AuthNavigationGateProps) {
   const pathname = usePathname();
   const params = useGlobalSearchParams<{
     returnTo?: string | string[];
     sessionId?: string | string[];
+    token?: string | string[];
   }>();
   const session = useAuthSession();
   const previousSessionStatus = useRef(session?.status);
@@ -33,9 +24,12 @@ export default function AuthNavigationGate({ children }: AuthNavigationGateProps
   const linkedSessionId = Array.isArray(params.sessionId)
     ? params.sessionId[0]
     : params.sessionId;
+  const qrToken = Array.isArray(params.token) ? params.token[0] : params.token;
   const requestedReturnTo = returnTo ?? (
     pathname === '/praktikan/attendance' && linkedSessionId
       ? `/praktikan/attendance?sessionId=${encodeURIComponent(linkedSessionId)}`
+      : pathname === '/praktikan/qr-checkin' && linkedSessionId && qrToken
+        ? `/praktikan/qr-checkin?sessionId=${encodeURIComponent(linkedSessionId)}&token=${encodeURIComponent(qrToken)}`
       : undefined
   );
   const navigationTarget = session

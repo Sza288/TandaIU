@@ -48,6 +48,13 @@ const assistant: CurrentUser = {
   role: 'asisten',
 };
 
+const asprak: CurrentUser = {
+  uid: 'asprak-1',
+  name: 'Asprak Satu',
+  email: 'asprak@example.test',
+  role: 'asprak',
+};
+
 const fixedNow = new Date('2026-11-15T10:15:00+07:00');
 
 const mockedCollection = jest.mocked(collection);
@@ -74,8 +81,9 @@ function snapshot(data: Record<string, unknown> | null, id = '') {
   };
 }
 
-function profileSnapshot(role: 'praktikan' | 'asisten' = 'praktikan') {
-  return snapshot({ name: 'User Satu Profil', role }, role === 'praktikan' ? 'u1' : 'asst-1');
+function profileSnapshot(role: 'praktikan' | 'asisten' | 'asprak' = 'praktikan') {
+  const uid = role === 'praktikan' ? 'u1' : role === 'asprak' ? 'asprak-1' : 'asst-1';
+  return snapshot({ name: 'User Satu Profil', role }, uid);
 }
 
 function sessionSnapshot(status: string = 'dibuka', overrides: Record<string, unknown> = {}) {
@@ -280,7 +288,7 @@ describe('attendanceService (Firestore mode)', () => {
       latitude: -7.05,
       longitude: 110.44,
       accuracyMeters: 20,
-    })).resolves.toMatchObject({ ok: false, reason: 'Presensi hanya tersedia saat sesi dibuka.' });
+    })).resolves.toMatchObject({ ok: false, reason: 'Presensi sedang tidak tersedia.' });
 
     const transaction = useTransaction([
       profileSnapshot(),
@@ -312,6 +320,58 @@ describe('attendanceService (Firestore mode)', () => {
         cancelledBy: 'asst-1',
         cancelReason: 'duplikat',
       }),
+    );
+  });
+
+  it('allows an asprak to cancel a present attendance', async () => {
+    const transaction = useTransaction([
+      profileSnapshot('asprak'),
+      sessionSnapshot('dibuka', { assistantUid: 'asprak-1' }),
+      snapshot({ sessionId: 's5', status: 'hadir' }, 's5_u1'),
+    ]);
+
+    await expect(makeService(asprak).cancelAttendance('s5', 's5_u1', 'duplikat'))
+      .resolves.toEqual({ ok: true });
+    expect(transaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'attendances/s5_u1' }),
+      expect.objectContaining({
+        status: 'dibatalkan',
+        cancelledBy: 'asprak-1',
+        cancelReason: 'duplikat',
+      }),
+    );
+  });
+
+  it('rejects attendance cancellation from a praktikan', async () => {
+    const transaction = useTransaction([
+      profileSnapshot('praktikan'),
+      sessionSnapshot(),
+      snapshot({ sessionId: 's5', status: 'hadir' }, 's5_u1'),
+    ]);
+
+    await expect(makeService(user).cancelAttendance('s5', 's5_u1', 'duplikat'))
+      .resolves.toEqual({
+        ok: false,
+        reason: 'Hanya asisten atau asprak yang dapat membatalkan presensi.',
+      });
+    expect(transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('maps classId and scheduleId from a session snapshot', () => {
+    const service = makeService();
+    const onData = jest.fn();
+    let emit: ((snapshot: unknown) => void) | undefined;
+
+    mockedOnSnapshot.mockImplementationOnce((_reference, next) => {
+      emit = next as (snapshot: unknown) => void;
+      return jest.fn();
+    });
+
+    service.subscribeToSession('s5', onData);
+    emit?.(sessionSnapshot('dibuka', { scheduleId: 'sch-1' }));
+
+    expect(onData).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 's5', classId: 'class-1', scheduleId: 'sch-1' }),
     );
   });
 
@@ -543,5 +603,137 @@ describe('Spark QR workflow', () => {
       expect.objectContaining({ path: 'attendanceQrTokens/s5' }),
       expect.objectContaining({ revokedBy: 'asst-1' }),
     );
+  });
+
+  it('allows check-in and QR validation when session is manually opened (status=dibuka) even if startsAt is in the future, while still enforcing terjadwal, ditutup, ended, invalid window, enrollment, and radius', async () => {
+    const futureStartsAt = Timestamp.fromDate(new Date(fixedNow.getTime() + 60 * 60_000));
+    const futureEndsAt = Timestamp.fromDate(new Date(fixedNow.getTime() + 3 * 60 * 60_000));
+
+    // 1. Sesi dibuka lebih awal oleh Asprak (startsAt > now, endsAt > now) -> diizinkan (lokasi)
+    const txAllowed = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+      classSnapshot(),
+      enrollmentSnapshot(),
+      laboratorySnapshot(),
+      attendanceSnapshot(false),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: true, distanceMeters: 0, radiusMeters: 500 });
+    expect(txAllowed.set).toHaveBeenCalledTimes(1);
+
+    // 2. Jalur QR untuk sesi dibuka lebih awal (startsAt > now, endsAt > now) -> diizinkan
+    useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+      enrollmentSnapshot(),
+      qrSnapshot(validQr),
+    ]);
+    await expect(makeService().validateAttendanceQr('s5', payload)).resolves.toMatchObject({
+      ok: true,
+    });
+
+    // 3. Sesi belum dibuka (status=terjadwal) -> ditolak dengan ATTENDANCE_SESSION_NOT_OPEN_REASON
+    const txScheduled = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('terjadwal', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: false, reason: 'Presensi sedang tidak tersedia.' });
+    expect(txScheduled.set).not.toHaveBeenCalled();
+
+    // 4. Sesi sudah ditutup (status=ditutup) -> ditolak dengan ATTENDANCE_SESSION_NOT_OPEN_REASON
+    const txClosed = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('ditutup', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: false, reason: 'Presensi sedang tidak tersedia.' });
+    expect(txClosed.set).not.toHaveBeenCalled();
+
+    // 5. Sesi dibuka tetapi sudah melewati endsAt -> ditolak (lokasi & QR)
+    const pastStartsAt = Timestamp.fromDate(new Date(fixedNow.getTime() - 3 * 60 * 60_000));
+    const pastEndsAt = Timestamp.fromDate(new Date(fixedNow.getTime() - 60_000));
+    const txEnded = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: pastStartsAt, endsAt: pastEndsAt }),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: false, reason: 'Waktu presensi sesi praktikum telah berakhir.' });
+    expect(txEnded.set).not.toHaveBeenCalled();
+
+    useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: pastStartsAt, endsAt: pastEndsAt }),
+    ]);
+    await expect(makeService().validateAttendanceQr('s5', payload)).resolves.toMatchObject({
+      ok: false,
+      reason: 'Waktu presensi sesi praktikum telah berakhir.',
+    });
+
+    // 6. Sesi dibuka tetapi waktu tidak valid (endsAt <= startsAt) -> ditolak (lokasi & QR)
+    const txInvalidWindow = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureEndsAt, endsAt: futureStartsAt }),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({
+      ok: false,
+      reason: 'Presensi tidak bisa dilakukan karena waktu sesi praktikum tidak valid.',
+    });
+    expect(txInvalidWindow.set).not.toHaveBeenCalled();
+
+    useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureEndsAt, endsAt: futureStartsAt }),
+    ]);
+    await expect(makeService().validateAttendanceQr('s5', payload)).resolves.toMatchObject({
+      ok: false,
+      reason: 'Presensi tidak bisa dilakukan karena waktu sesi praktikum tidak valid.',
+    });
+
+    // 7. Sesi dibuka lebih awal tetapi di luar radius -> tetap ditolak
+    const txOutOfRadius = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+      classSnapshot(),
+      enrollmentSnapshot(),
+      laboratorySnapshot(),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.06,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: false });
+    expect(txOutOfRadius.set).not.toHaveBeenCalled();
+
+    // 8. Sesi dibuka lebih awal tetapi praktikan tidak terdaftar (enrollment tidak ada) -> tetap ditolak
+    const txNoEnrollment = useTransaction([
+      profileSnapshot(),
+      sessionSnapshot('dibuka', { startsAt: futureStartsAt, endsAt: futureEndsAt }),
+      classSnapshot(),
+      snapshot(null, 'class-1_u1'),
+    ]);
+    await expect(makeService().checkIn('s5', user, {
+      latitude: -7.05,
+      longitude: 110.44,
+      accuracyMeters: 20,
+    })).resolves.toMatchObject({ ok: false });
+    expect(txNoEnrollment.set).not.toHaveBeenCalled();
   });
 });

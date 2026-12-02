@@ -1,4 +1,4 @@
-﻿export type NotificationPlatform = 'android' | 'ios' | 'web';
+export type NotificationPlatform = 'android' | 'ios' | 'web';
 
 export type NotificationPermissionState =
   | 'undetermined'
