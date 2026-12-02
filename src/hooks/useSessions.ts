@@ -1,5 +1,5 @@
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { db } from '../lib/firebase';
 import { useAuthSession } from '../features/auth/AuthSessionContext';
@@ -7,11 +7,23 @@ import { subscribeToEnrollments } from '../services/enrollmentService';
 import type { SessionStatus } from '../types';
 import { COLLECTIONS, type SessionDoc } from '../types/praktikum';
 import { firestoreDateToIso } from '../utils/firestoreDate';
+import { useAsprakAccess } from './useAsprakAccess';
 
 export type SessionsFilter = {
   courseId?: string;
   status?: SessionStatus;
 };
+
+/** Batas maksimum operator `in` pada Firestore. */
+const IN_QUERY_LIMIT = 30;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    result.push(items.slice(index, index + size));
+  }
+  return result;
+}
 
 export type UseSessionsResult = {
   data: SessionDoc[];
@@ -39,29 +51,92 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
   const courseId = filter?.courseId;
   const status = filter?.status;
   const authSession = useAuthSession();
-  const assistant = authSession?.status === 'authenticated' && authSession.profile.role === 'asisten'
-    ? authSession.profile
-    : null;
+  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
+  const assistant = profile?.role === 'asisten' ? profile : null;
+  const asprak = profile?.role === 'asprak' ? profile : null;
+  const aslab = profile?.role === 'aslab' ? profile : null;
+  const praktikan = profile?.role === 'praktikan' ? profile : null;
+  const asprakScope = useAsprakAccess();
   const assistantUid = assistant?.uid ?? '';
   const assistantSemesterParity = assistant?.assistantSemesterParity;
-  const praktikan = authSession?.status === 'authenticated' && authSession.profile.role === 'praktikan'
-    ? authSession.profile
-    : null;
   const praktikanUid = praktikan?.uid ?? '';
+  const asprakUid = asprak?.uid ?? '';
+  const aslabUid = aslab?.uid ?? '';
+  const asprakClassIds = useMemo(
+    () => (asprak ? asprakScope.classIds : []),
+    [asprak, asprakScope.classIds],
+  );
+  const asprakScheduleIds = useMemo(
+    () => (asprak ? asprakScope.scheduleIds : []),
+    [asprak, asprakScope.scheduleIds],
+  );
   const assignmentMissing = Boolean(assistant && !assistantSemesterParity);
-  const filterKey = `${courseId ?? ''}::${status ?? ''}::${assistantUid}::${assistantSemesterParity ?? ''}::${praktikanUid}`;
+  const noQueryPossible = Boolean(
+    asprakUid && asprakClassIds.length === 0 && asprakScheduleIds.length === 0,
+  );
+  const canQuery = Boolean(
+    !assignmentMissing
+    && !noQueryPossible
+    && (asprakUid || aslabUid || praktikanUid || assistantUid),
+  );
+  const filterKey = `${courseId ?? ''}::${status ?? ''}::${assistantUid}::${assistantSemesterParity ?? ''}::${praktikanUid}::${asprakUid}::${aslabUid}::${asprakClassIds.join('|')}::${asprakScheduleIds.join('|')}`;
   const [data, setData] = useState<SessionDoc[]>([]);
   const [errorState, setErrorState] = useState<string | null>(null);
   const [resolvedKey, setResolvedKey] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const loading = !assignmentMissing && resolvedKey !== filterKey;
+  const loading = canQuery && resolvedKey !== filterKey;
   const error = assignmentMissing
     ? 'Penugasan semester akun Asprak belum dikonfigurasi.'
-    : resolvedKey === filterKey ? errorState : null;
+    : asprakScope.error
+      ? asprakScope.error
+      : noQueryPossible
+        ? null
+        : resolvedKey === filterKey ? errorState : null;
 
   useEffect(() => {
-    if (assignmentMissing) return undefined;
+    if (!canQuery) return undefined;
+    if (asprakUid) {
+      const queries = [
+        ...chunks(asprakClassIds, IN_QUERY_LIMIT).map((ids) => query(
+          collection(db, COLLECTIONS.sessions),
+          where('classId', 'in', ids),
+        )),
+        ...chunks(asprakScheduleIds, IN_QUERY_LIMIT).map((ids) => query(
+          collection(db, COLLECTIONS.sessions),
+          where('scheduleId', 'in', ids),
+        )),
+      ];
+
+      const current = new Map<string, SessionDoc>();
+      const unsubscribers = queries.map((sessionQuery) => onSnapshot(
+        sessionQuery,
+        (snapshot) => {
+          snapshot.docs.forEach((document) => {
+            const session = document.data() as Omit<SessionDoc, 'id'>;
+            current.set(document.id, {
+              ...session,
+              id: document.id,
+              startsAt: firestoreDateToIso(session.startsAt),
+              endsAt: firestoreDateToIso(session.endsAt),
+            });
+          });
+          const nextData = [...current.values()]
+            .filter((item) => (!courseId || item.courseId === courseId)
+              && (!status || item.status === status))
+            .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+          setData(nextData);
+          setErrorState(null);
+          setResolvedKey(filterKey);
+        },
+        (snapshotError) => {
+          setErrorState(mapLoadError(snapshotError));
+          setResolvedKey(filterKey);
+        },
+      ));
+
+      return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
+    }
     if (praktikanUid) {
       let sessionUnsubscribers: (() => void)[] = [];
       const unsubscribeEnrollments = subscribeToEnrollments(
@@ -116,6 +191,38 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
         sessionUnsubscribers.forEach((unsubscribe) => unsubscribe());
       };
     }
+    if (aslabUid) {
+      const unsubscribe = onSnapshot(
+        collection(db, COLLECTIONS.sessions),
+        (snapshot) => {
+          const nextData = snapshot.docs
+            .map((document) => {
+              const session = document.data() as Omit<SessionDoc, 'id'>;
+              return {
+                ...session,
+                id: document.id,
+                startsAt: firestoreDateToIso(session.startsAt),
+                endsAt: firestoreDateToIso(session.endsAt),
+              };
+            })
+            .filter(
+              (item) =>
+                (!courseId || item.courseId === courseId)
+                && (!status || item.status === status),
+            )
+            .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+
+          setData(nextData);
+          setErrorState(null);
+          setResolvedKey(filterKey);
+        },
+        (snapshotError) => {
+          setErrorState(mapLoadError(snapshotError));
+          setResolvedKey(filterKey);
+        },
+      );
+      return unsubscribe;
+    }
     if (!assistantUid) return undefined;
     const constraints = [];
     if (assistantUid) {
@@ -153,7 +260,20 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
     );
 
     return unsubscribe;
-  }, [assignmentMissing, assistantUid, assistantSemesterParity, praktikanUid, courseId, status, filterKey, reloadKey]);
+  }, [
+    aslabUid,
+    assistantUid,
+    assistantSemesterParity,
+    asprakClassIds,
+    asprakScheduleIds,
+    asprakUid,
+    canQuery,
+    courseId,
+    filterKey,
+    praktikanUid,
+    reloadKey,
+    status,
+  ]);
 
   const retry = useCallback(() => {
     setData([]);
@@ -162,5 +282,10 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
     setReloadKey((value) => value + 1);
   }, []);
 
-  return { data: assignmentMissing || resolvedKey !== filterKey ? [] : data, loading, error, retry };
+  return {
+    data: canQuery && resolvedKey === filterKey ? data : [],
+    loading,
+    error,
+    retry,
+  };
 }

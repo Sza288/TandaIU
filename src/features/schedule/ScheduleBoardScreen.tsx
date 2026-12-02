@@ -116,9 +116,25 @@ export default function ScheduleBoardScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
-          <Text style={styles.title}>Jadwal</Text>
-          <View style={styles.countBadge}>
-            <Text style={styles.countBadgeText}>{totalVisibleSchedules} jadwal</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Kembali"
+            onPress={handleBack}
+            style={styles.headerButton}
+          >
+            <Ionicons name="chevron-back" size={25} color={colors.text} />
+          </Pressable>
+          <View style={styles.headerCopy}>
+            <Text style={styles.eyebrow}>
+              {role === 'asprak'
+                ? 'PERAN ASPRAK'
+                : role === 'asisten'
+                  ? 'PERAN ASISTEN'
+                  : role === 'praktikan'
+                    ? 'PERAN PRAKTIKAN'
+                    : 'JADWAL'}
+            </Text>
+            <Text style={styles.title}>Jadwal Mingguan</Text>
           </View>
         </View>
 

@@ -49,3 +49,57 @@ test('hanya mengirim ID sesuai tipe dan semua nilainya string', () => {
   assert.deepEqual(data, { type: 'permit_result', permitId: 'izin-1' });
   assert.equal(Object.values(data).every((value) => typeof value === 'string'), true);
 });
+
+test('membangun payload S4-SRS-26 sesuai kontrak §10 tanpa entityId generik', () => {
+  assert.deepEqual(
+    buildNotificationData({
+      type: 'fine_created',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+    }),
+    { type: 'fine_created', fineId: 'ses-01_u1', sessionId: 'ses-01' },
+  );
+
+  assert.deepEqual(
+    buildNotificationData({
+      type: 'payment_success',
+      paymentId: 'pay-1',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+    }),
+    { type: 'payment_success', paymentId: 'pay-1', fineId: 'ses-01_u1', sessionId: 'ses-01' },
+  );
+
+  assert.deepEqual(
+    buildNotificationData({
+      type: 'payment_failed',
+      paymentId: 'pay-2',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+      reasonCode: 'EXPIRED',
+    }),
+    {
+      type: 'payment_failed',
+      paymentId: 'pay-2',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+      reasonCode: 'EXPIRED',
+    },
+  );
+
+  assert.deepEqual(
+    buildNotificationData({
+      type: 'payment_action_required',
+      paymentId: 'pay-3',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+      reasonCode: 'invalid reason with space',
+    }),
+    {
+      type: 'payment_action_required',
+      paymentId: 'pay-3',
+      fineId: 'ses-01_u1',
+      sessionId: 'ses-01',
+    },
+  );
+});

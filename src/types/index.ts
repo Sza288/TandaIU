@@ -21,6 +21,8 @@ export type PracticumSession = {
   status: SessionStatus;
   laboratoryId?: string;
   assistantUid?: string;
+  classId?: string;
+  scheduleId?: string;
 };
 
 export type Praktikan = {
@@ -42,6 +44,7 @@ export type Attendance = {
   attendanceMethod?: 'location' | 'qr';
   lateStatus?: LateStatus;
   graceDeadlineAt?: string;
+  lateMinutes?: number;
   excuseReason?: ExcuseReason;
   latitude?: number;
   longitude?: number;
@@ -91,4 +94,10 @@ export type MutationResult = {
   latitude?: number;
   longitude?: number;
   accuracyMeters?: number;
+  lateStatus?: LateStatus;
+  graceDeadlineAt?: string;
+  lateMinutes?: number;
+  fineCreated?: boolean;
+  fineId?: string | null;
+  lateEvaluationPending?: boolean;
 };

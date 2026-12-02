@@ -76,7 +76,8 @@ export default function ScheduleListScreen() {
   const enrolledSessions = sessions.filter(
     (session) => session.classId && enrolledClassIds.has(session.classId),
   );
-  const roleSessions = activeRole === 'asisten'
+  const isAssistantRole = activeRole === 'asisten' || activeRole === 'asprak';
+  const roleSessions = isAssistantRole
     ? sessions
     : activeRole === 'praktikan'
       ? enrolledSessions
@@ -100,7 +101,7 @@ export default function ScheduleListScreen() {
   const outstandingAttendanceCount = activeRole === 'praktikan' && activePraktikanId
     ? enrolledSessions.filter((session) => !attendedSessionIds.has(session.id)).length
     : 0;
-  const assistantScheduledCount = activeRole === 'asisten'
+  const assistantScheduledCount = isAssistantRole
     ? sessions.filter((session) => session.status === 'terjadwal').length
     : 0;
   const loading = sessionResult.loading
@@ -116,7 +117,11 @@ export default function ScheduleListScreen() {
   const missingRole = activeRole === null;
 
   const handleBack = () => {
-    if (activeRole === 'asisten') {
+    if (router.canGoBack()) {
+      router.back();
+      return;
+    }
+    if (isAssistantRole) {
       router.replace('/assistant');
       return;
     }
@@ -148,7 +153,16 @@ export default function ScheduleListScreen() {
             <Ionicons name="chevron-back" size={25} color={colors.text} />
           </Pressable>
           <View style={styles.headerCopy}>
-            <Text style={styles.title}>Sesi Praktikum</Text>
+            <Text style={styles.eyebrow}>
+              {activeRole === 'asprak'
+                ? 'PERAN ASPRAK'
+                : activeRole === 'asisten'
+                  ? 'PERAN ASISTEN'
+                  : activeRole === 'praktikan'
+                    ? 'PERAN PRAKTIKAN'
+                    : 'JADWAL'}
+            </Text>
+            <Text style={styles.title}>Sesi Laboratorium</Text>
           </View>
           {activeRole === 'praktikan' && activePraktikan ? (
             <View style={styles.identityBadge}>

@@ -26,6 +26,7 @@ import { isSessionEnded } from '../../utils/session';
 import { getAuthenticatedPraktikanIdentity } from './authenticatedIdentity';
 import { deriveOpenSessions } from './praktikan.utils';
 import NotificationStatusBanner from '../notification/NotificationStatusBanner';
+import { PAYMENT_ROUTES } from '../payment/paymentRoutes';
 
 type OverviewTab = 'open' | 'upcoming';
 
@@ -131,9 +132,8 @@ export default function PraktikanHomeScreen() {
   const handleOpenPermit = () => router.push('/praktikan/permit');
   const handleOpenReview = () => router.push('/praktikan/review');
   const handleOpenMaps = () => router.push('/maps');
-  const handleOpenPresensi = (sessionId: string) => {
-    router.replace({ pathname: '/praktikan/attendance', params: { sessionId } });
-  };
+  const handleOpenFines = () => router.push(PAYMENT_ROUTES.fineList);
+  const handleOpenPaymentHistory = () => router.push(PAYMENT_ROUTES.paymentHistory);
   const handleOpenSession = (sessionId: string) => {
     router.push({ pathname: '/schedule/[id]', params: { id: sessionId } });
   };
@@ -207,13 +207,59 @@ export default function PraktikanHomeScreen() {
           </View>
         ) : null}
 
-        {activePraktikan ? (
-          <>
-            <View style={styles.iconStripRow}>
-              <QuickIcon icon="layers-outline" label="Sesi" onPress={handleOpenSessions} />
-              <QuickIcon icon="document-text-outline" label="Izin" onPress={handleOpenPermit} />
-              <QuickIcon icon="chatbubble-ellipses-outline" label="Ulasan" onPress={handleOpenReview} />
-              <QuickIcon icon="map-outline" label="Maps" onPress={handleOpenMaps} />
+          {activePraktikan ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Pintasan</Text>
+              <View style={styles.quickGrid}>
+                <QuickCard
+                  icon="qr-code-outline"
+                  title="Presensi"
+                  caption="Buka sesi dan pilih lokasi atau Scan QR Asprak"
+                  onPress={handleOpenAttendance}
+                />
+                <QuickCard
+                  icon="calendar-outline"
+                  title="Sesi"
+                  caption="Lihat semua sesi praktikum"
+                  onPress={handleOpenSchedule}
+                />
+                <QuickCard
+                  icon="time-outline"
+                  title="Riwayat"
+                  caption="Lihat catatan kehadiranmu"
+                  onPress={handleOpenHistory}
+                />
+                <QuickCard
+                  icon="receipt-outline"
+                  title="Tagihan"
+                  caption="Lihat dan bayar denda praktikum"
+                  onPress={handleOpenFines}
+                />
+                <QuickCard
+                  icon="card-outline"
+                  title="Riwayat Bayar"
+                  caption="Transaksi Midtrans dan statusnya"
+                  onPress={handleOpenPaymentHistory}
+                />
+                <QuickCard
+                  icon="document-text-outline"
+                  title="Ajukan Izin"
+                  caption="Kirim izin dan pantau statusnya"
+                  onPress={handleOpenPermit}
+                />
+                <QuickCard
+                  icon="chatbubble-ellipses-outline"
+                  title="Ulasan"
+                  caption="Beri ulasan setelah praktikum selesai"
+                  onPress={handleOpenReview}
+                />
+                <QuickCard
+                  icon="map-outline"
+                  title="Maps"
+                  caption="Lokasi dan aktivitas laboratorium"
+                  onPress={handleOpenMaps}
+                />
+              </View>
             </View>
 
             <DashboardHeroCard

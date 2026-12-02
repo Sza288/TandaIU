@@ -9,6 +9,17 @@ import {
 } from 'react-native';
 import AttendanceDetailModal from './AttendanceDetailModal';
 import {
+  filterAttendanceRecords,
+  getAttendanceBadgeMeta,
+  getLinkedFinesForRecord,
+  resolveStoredLateMinutes,
+  summarizeAttendanceLateness,
+  type AttendanceMonitorFilter,
+} from '../features/assistant/lateAttendance.utils';
+import { FINE_STATUS_LABELS, type Fine } from '../features/payment/payment.types';
+import { formatRupiah } from '../features/payment/payment.utils';
+import {
+  attendanceServiceMode,
   subscribeToAttendance,
   type AttendanceRecord,
 } from '../services/attendanceService';
@@ -17,6 +28,7 @@ import { formatTime } from '../utils/format';
 
 type Props = {
   sessionId: string;
+  sessionStartsAt?: string;
   title?: string;
   emptyMessage?: string;
   showStats?: boolean;
@@ -31,6 +43,7 @@ type ListenerState = {
 
 export default function AttendanceSummary({
   sessionId,
+  sessionStartsAt,
   title = 'Rekap Presensi',
   emptyMessage = 'Belum ada praktikan yang melakukan presensi pada sesi ini.',
   showStats = true,
@@ -43,6 +56,8 @@ export default function AttendanceSummary({
   });
   const [reloadKey, setReloadKey] = useState(0);
   const [detailRecord, setDetailRecord] = useState<AttendanceRecord | null>(null);
+  const [sessionFines, setSessionFines] = useState<Fine[]>([]);
+  const [activeFilter, setActiveFilter] = useState<AttendanceMonitorFilter>('all');
 
   useEffect(() => {
     let active = true;
@@ -65,12 +80,63 @@ export default function AttendanceSummary({
     };
   }, [sessionId, reloadKey]);
 
-  const stats = useMemo(() => {
-    const hadir = state.records.filter((record) => record.status === 'hadir').length;
-    const izin = state.records.filter((record) => record.status === 'izin').length;
-    const dibatalkan = state.records.filter((record) => record.status === 'dibatalkan').length;
-    return { hadir, izin, dibatalkan, tercatat: state.records.length };
-  }, [state.records]);
+  // S4-UI-18: Baca ringkasan tagihan denda sesi ini secara read-only (hanya koleksi `fines`, bukan `payments`).
+  useEffect(() => {
+    if (attendanceServiceMode !== 'firestore' || !sessionId) return undefined;
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void import('../services/paymentService')
+      .then(({ subscribeToSessionFines }) => {
+        if (!active) return;
+        unsub = subscribeToSessionFines(
+          sessionId,
+          (fines) => {
+            if (active) setSessionFines(fines);
+          },
+          () => {
+            // Bila akun tidak memiliki scope denda sesi ini, abaikan secara aman tanpa merusak rekap presensi.
+            if (active) setSessionFines([]);
+          },
+        );
+      })
+      .catch(() => {
+        if (active) setSessionFines([]);
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [sessionId, reloadKey]);
+
+  const stats = useMemo(
+    () => summarizeAttendanceLateness(state.records),
+    [state.records],
+  );
+
+  const filteredRecords = useMemo(
+    () => filterAttendanceRecords(state.records, activeFilter),
+    [state.records, activeFilter],
+  );
+
+  const filterOptions = useMemo(
+    () => [
+      { key: 'all' as const, label: `Semua (${stats.total})` },
+      { key: 'terlambat' as const, label: `Terlambat (${stats.terlambat})` },
+      { key: 'tepat_waktu' as const, label: `Tepat Waktu (${stats.tepatWaktu})` },
+      { key: 'izin' as const, label: `Izin (${stats.izin})` },
+      ...(stats.dibatalkan > 0
+        ? [{ key: 'dibatalkan' as const, label: `Dibatalkan (${stats.dibatalkan})` }]
+        : []),
+    ],
+    [stats],
+  );
+
+  const detailFines = useMemo(
+    () => (detailRecord ? getLinkedFinesForRecord(detailRecord, sessionFines) : []),
+    [detailRecord, sessionFines],
+  );
 
   return (
     <>
@@ -87,19 +153,66 @@ export default function AttendanceSummary({
       </View>
 
       {showStats ? (
-        <View style={styles.statsRow}>
-          <View style={[styles.statBox, styles.statBoxHadir]}>
-            <Text style={[styles.statValue, styles.statValueHadir]}>{stats.hadir}</Text>
-            <Text style={styles.statLabel}>Hadir</Text>
+        <>
+          <View style={styles.statsRow}>
+            <View style={[styles.statBox, styles.statBoxHadir]}>
+              <Text style={[styles.statValue, styles.statValueHadir]}>{stats.tepatWaktu}</Text>
+              <Text style={styles.statLabel}>Tepat Waktu</Text>
+            </View>
+            <View style={[styles.statBox, styles.statBoxTerlambat]}>
+              <Text style={[styles.statValue, styles.statValueTerlambat]}>{stats.terlambat}</Text>
+              <Text style={styles.statLabel}>Terlambat</Text>
+            </View>
+            <View style={[styles.statBox, styles.statBoxIzin]}>
+              <Text style={[styles.statValue, styles.statValueIzin]}>{stats.izin}</Text>
+              <Text style={styles.statLabel}>Izin</Text>
+            </View>
+            <View style={styles.statBox}>
+              <Text style={styles.statValue}>{stats.dibatalkan}</Text>
+              <Text style={styles.statLabel}>Dibatalkan</Text>
+            </View>
           </View>
-          <View style={[styles.statBox, styles.statBoxIzin]}>
-            <Text style={[styles.statValue, styles.statValueIzin]}>{stats.izin}</Text>
-            <Text style={styles.statLabel}>Izin</Text>
-          </View>
-          <View style={styles.statBox}>
-            <Text style={styles.statValue}>{stats.dibatalkan}</Text>
-            <Text style={styles.statLabel}>Dibatalkan</Text>
-          </View>
+          {stats.belumDievaluasi > 0 ? (
+            <View style={styles.pendingEvalNotice}>
+              <Ionicons name="information-circle-outline" size={14} color={colors.textSecondary} />
+              <Text style={styles.pendingEvalText}>
+                {stats.belumDievaluasi} presensi hadir belum memiliki evaluasi keterlambatan dari
+                backend.
+              </Text>
+            </View>
+          ) : null}
+        </>
+      ) : null}
+
+      {!state.loading && !state.error && state.records.length > 0 ? (
+        <View style={styles.filterRow} accessibilityRole="tablist">
+          {filterOptions.map((option) => {
+            const selected = activeFilter === option.key;
+            const isLateChip = option.key === 'terlambat';
+            return (
+              <Pressable
+                key={option.key}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                accessibilityLabel={`Filter ${option.label}`}
+                onPress={() => setActiveFilter(option.key)}
+                style={({ pressed }) => [
+                  styles.filterChip,
+                  selected && (isLateChip ? styles.filterChipLateActive : styles.filterChipActive),
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    selected && styles.filterChipTextActive,
+                  ]}
+                >
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
 
@@ -131,12 +244,56 @@ export default function AttendanceSummary({
           <Text style={styles.stateTitle}>Belum ada presensi</Text>
           <Text style={styles.stateText}>{emptyMessage}</Text>
         </View>
+      ) : filteredRecords.length === 0 ? (
+        <View style={styles.centerState}>
+          <Ionicons name="filter-outline" size={28} color={colors.textSecondary} />
+          <Text style={styles.stateTitle}>
+            {activeFilter === 'terlambat'
+              ? 'Tidak ada praktikan terlambat'
+              : 'Tidak ada data untuk filter ini'}
+          </Text>
+          <Text style={styles.stateText}>
+            {activeFilter === 'terlambat'
+              ? 'Belum ada presensi yang terdeteksi terlambat oleh backend pada sesi ini.'
+              : 'Pilih filter lain untuk melihat daftar presensi praktikan.'}
+          </Text>
+        </View>
       ) : (
         <View style={styles.list}>
-          {state.records.map((record) => {
-            const isPresent = record.status === 'hadir';
+          {filteredRecords.map((record) => {
             const isCancelled = record.status === 'dibatalkan';
-            const badgeText = isCancelled ? 'Dibatalkan' : isPresent ? 'Hadir' : 'Izin';
+            const badge = getAttendanceBadgeMeta(record);
+            const linkedFines = getLinkedFinesForRecord(record, sessionFines);
+            const primaryFine = linkedFines[0] ?? null;
+            const lateMinutes = resolveStoredLateMinutes(record, primaryFine);
+            const badgeContainerStyle = badge.tone === 'danger'
+              ? styles.badgeTerlambat
+              : badge.tone === 'success'
+                ? styles.badgeHadir
+                : badge.tone === 'neutral'
+                  ? styles.badgeNeutral
+                  : styles.badgeIzin;
+            const badgeIconName = badge.tone === 'danger'
+              ? 'alert-circle'
+              : badge.tone === 'success'
+                ? 'checkmark-circle'
+                : badge.tone === 'neutral'
+                  ? 'close-circle-outline'
+                  : 'document-text-outline';
+            const badgeIconColor = badge.tone === 'danger'
+              ? colors.danger
+              : badge.tone === 'success'
+                ? '#15803d'
+                : badge.tone === 'neutral'
+                  ? colors.textSecondary
+                  : colors.primaryDark;
+            const badgeLabelStyle = badge.tone === 'danger'
+              ? styles.badgeTextTerlambat
+              : badge.tone === 'success'
+                ? styles.badgeTextHadir
+                : badge.tone === 'neutral'
+                  ? styles.badgeTextNeutral
+                  : styles.badgeTextIzin;
             return (
               <View key={record.id} style={styles.row}>
                 <View style={styles.avatar}>
@@ -148,9 +305,16 @@ export default function AttendanceSummary({
                   <Text style={styles.name}>{record.praktikanName}</Text>
                   <Text style={styles.time}>
                     {record.attendedAt
-                      ? `Presensi pukul ${formatTime(record.attendedAt)} WIB`
+                      ? `Check-in pukul ${formatTime(record.attendedAt)} WIB`
                       : 'Waktu presensi tidak tercatat'}
                   </Text>
+                  {record.status === 'hadir' && record.lateStatus === 'terlambat' ? (
+                    <Text style={styles.lateDetail}>
+                      {lateMinutes !== null && lateMinutes > 0
+                        ? `Terlambat ${lateMinutes} menit dari batas toleransi`
+                        : 'Terlambat (tercatat oleh backend)'}
+                    </Text>
+                  ) : null}
                   {record.attendanceMethod ? (
                     <Text style={styles.time}>
                       Metode {record.attendanceMethod === 'qr' ? 'QR Asprak' : 'Lokasi'}
@@ -165,6 +329,12 @@ export default function AttendanceSummary({
                   {isCancelled && record.cancelReason ? (
                     <Text style={styles.time}>Alasan: {record.cancelReason}</Text>
                   ) : null}
+                  {primaryFine ? (
+                    <Text style={styles.fineSummary}>
+                      Tagihan: {formatRupiah(primaryFine.amount)} · {FINE_STATUS_LABELS[primaryFine.status]}
+                      {linkedFines.length > 1 ? ` (+${linkedFines.length - 1} lainnya)` : ''}
+                    </Text>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={`Lihat detail presensi ${record.praktikanName}`}
@@ -174,22 +344,10 @@ export default function AttendanceSummary({
                     <Text style={styles.detailButtonText}>Lihat Detail</Text>
                   </Pressable>
                 </View>
-                <View style={[
-                  styles.badge,
-                  isPresent ? styles.badgeHadir : isCancelled ? styles.badgeIzin : styles.badgeIzin,
-                ]}>
-                  <Ionicons
-                    name={isPresent ? 'checkmark-circle' : 'document-text-outline'}
-                    size={12}
-                    color={isPresent ? '#15803d' : colors.primaryDark}
-                  />
-                  <Text
-                    style={[
-                      styles.badgeText,
-                      isPresent ? styles.badgeTextHadir : styles.badgeTextIzin,
-                    ]}
-                  >
-                    {badgeText}
+                <View style={[styles.badge, badgeContainerStyle]}>
+                  <Ionicons name={badgeIconName} size={12} color={badgeIconColor} />
+                  <Text style={[styles.badgeText, badgeLabelStyle]}>
+                    {badge.label}
                   </Text>
                 </View>
               </View>
@@ -200,6 +358,9 @@ export default function AttendanceSummary({
       </View>
       <AttendanceDetailModal
         record={detailRecord}
+        fine={detailFines[0] ?? null}
+        fines={detailFines}
+        sessionStartsAt={sessionStartsAt}
         onClose={() => setDetailRecord(null)}
         onCancel={onCancelAttendance}
       />
@@ -274,6 +435,9 @@ const styles = StyleSheet.create({
   statBoxHadir: {
     backgroundColor: '#f0fdf4',
   },
+  statBoxTerlambat: {
+    backgroundColor: colors.dangerBg,
+  },
   statBoxIzin: {
     backgroundColor: colors.primarySoft,
   },
@@ -285,6 +449,9 @@ const styles = StyleSheet.create({
   statValueHadir: {
     color: '#15803d',
   },
+  statValueTerlambat: {
+    color: colors.danger,
+  },
   statValueIzin: {
     color: colors.primaryDark,
   },
@@ -292,6 +459,52 @@ const styles = StyleSheet.create({
     color: colors.textSecondary,
     fontFamily: fonts.semiBold,
     fontSize: 10,
+    textAlign: 'center',
+  },
+  pendingEvalNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.md,
+    backgroundColor: colors.neutralBg,
+  },
+  pendingEvalText: {
+    flex: 1,
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 11,
+    lineHeight: 15,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  filterChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.primarySofter,
+  },
+  filterChipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primary,
+  },
+  filterChipLateActive: {
+    borderColor: colors.danger,
+    backgroundColor: colors.danger,
+  },
+  filterChipText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
+  filterChipTextActive: {
+    color: colors.textOnPrimary,
   },
   centerState: {
     alignItems: 'center',
@@ -381,6 +594,16 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 11,
   },
+  lateDetail: {
+    color: colors.danger,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
+  fineSummary: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+  },
   badge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -392,8 +615,14 @@ const styles = StyleSheet.create({
   badgeHadir: {
     backgroundColor: colors.successBg,
   },
+  badgeTerlambat: {
+    backgroundColor: colors.dangerBg,
+  },
   badgeIzin: {
     backgroundColor: colors.primarySoft,
+  },
+  badgeNeutral: {
+    backgroundColor: colors.neutralBg,
   },
   badgeText: {
     fontFamily: fonts.bold,
@@ -402,7 +631,13 @@ const styles = StyleSheet.create({
   badgeTextHadir: {
     color: '#15803d',
   },
+  badgeTextTerlambat: {
+    color: colors.danger,
+  },
   badgeTextIzin: {
     color: colors.primaryDark,
+  },
+  badgeTextNeutral: {
+    color: colors.textSecondary,
   },
 });

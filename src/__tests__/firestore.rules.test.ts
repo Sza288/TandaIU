@@ -947,4 +947,101 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       laboratoryId: 'lab-c',
     })).resolves.toBeUndefined();
   });
+
+  it('isolates fines and payments to their owner and denies all client writes', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, 'fines/session-ganjil_praktikan-odd'), {
+        uid: 'praktikan-odd',
+        sessionId: 'session-ganjil',
+        attendanceId: 'session-ganjil_praktikan-odd',
+        amount: 15000,
+        currency: 'IDR',
+        status: 'unpaid',
+        createdAt: Timestamp.now(),
+      });
+      await setDoc(doc(adminDb, 'payments/pay-odd-1'), {
+        fineId: 'session-ganjil_praktikan-odd',
+        uid: 'praktikan-odd',
+        sessionId: 'session-ganjil',
+        gateway: 'midtrans',
+        gatewayOrderId: 'TND-TEST-1',
+        status: 'pending',
+        amount: 15000,
+        currency: 'IDR',
+        createdAt: Timestamp.now(),
+        updatedAt: Timestamp.now(),
+      });
+    });
+
+    const owner = environment.authenticatedContext('praktikan-odd').firestore();
+    const other = environment.authenticatedContext('praktikan-even').firestore();
+
+    expect((await getDoc(doc(owner, 'fines/session-ganjil_praktikan-odd'))).exists()).toBe(true);
+    expect((await getDoc(doc(owner, 'payments/pay-odd-1'))).exists()).toBe(true);
+
+    await expect(getDoc(doc(other, 'fines/session-ganjil_praktikan-odd'))).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    await expect(getDoc(doc(other, 'payments/pay-odd-1'))).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+
+    await expect(updateDoc(doc(owner, 'fines/session-ganjil_praktikan-odd'), {
+      status: 'paid',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(updateDoc(doc(owner, 'payments/pay-odd-1'), {
+      status: 'success',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+    await expect(setDoc(doc(owner, 'payments/fake-payment'), {
+      uid: 'praktikan-odd',
+      status: 'success',
+      amount: 15000,
+      currency: 'IDR',
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('restricts asprak reads to assigned classes/schedules and blocks client writes to access collections', async () => {
+    await environment.withSecurityRulesDisabled(async (context) => {
+      const adminDb = context.firestore();
+      await setDoc(doc(adminDb, 'users/asprak-assigned'), {
+        role: 'asprak',
+        name: 'Asprak Assigned',
+        email: 'asprak.assigned@example.test',
+        authProvider: 'password',
+      });
+      await setDoc(doc(adminDb, 'asprakAssignments/lab-b_asprak-assigned'), {
+        uid: 'asprak-assigned',
+        laboratoryId: 'lab-b',
+        classIds: ['class-ganjil'],
+        scheduleIds: ['schedule-ganjil'],
+        active: true,
+      });
+      await setDoc(doc(adminDb, 'asprakClassAccess/class-ganjil_asprak-assigned'), {
+        uid: 'asprak-assigned',
+        classId: 'class-ganjil',
+        active: true,
+      });
+      await setDoc(doc(adminDb, 'asprakScheduleAccess/schedule-ganjil_asprak-assigned'), {
+        uid: 'asprak-assigned',
+        scheduleId: 'schedule-ganjil',
+        active: true,
+      });
+    });
+
+    const asprak = environment.authenticatedContext('asprak-assigned').firestore();
+
+    expect((await getDoc(doc(asprak, 'classes/class-ganjil'))).exists()).toBe(true);
+    expect((await getDoc(doc(asprak, 'schedules/schedule-ganjil'))).exists()).toBe(true);
+    expect((await getDoc(doc(asprak, 'sessions/session-ganjil'))).exists()).toBe(true);
+
+    await expect(getDoc(doc(asprak, 'classes/class-genap'))).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    await expect(setDoc(doc(asprak, 'asprakClassAccess/class-genap_asprak-assigned'), {
+      uid: 'asprak-assigned',
+      classId: 'class-genap',
+      active: true,
+    })).rejects.toMatchObject({ code: 'permission-denied' });
+  });
 });

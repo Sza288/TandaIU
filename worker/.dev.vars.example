@@ -1,0 +1,16 @@
+# Salin ke worker/.dev.vars (JANGAN commit worker/.dev.vars ke Git!)
+# Nilai untuk lokal development (`wrangler dev --env emulator`):
+# - MIDTRANS_SERVER_KEY dan MIDTRANS_SIGNATURE_SECRET_KEY wajib kunci SANDBOX (`SB-Mid-server-...`).
+# - FIREBASE_CLIENT_EMAIL dan FIREBASE_PRIVATE_KEY tidak wajib saat FIREBASE_EMULATOR_MODE=true,
+#   tetapi WAJIB diisi melalui `wrangler secret put` saat deploy ke Cloudflare Workers Production.
+
+MIDTRANS_SERVER_KEY=
+MIDTRANS_SIGNATURE_SECRET_KEY=
+MIDTRANS_FINISH_URL=
+
+# Diperlukan untuk mode Firebase Spark Production (FCM HTTP v1 + Firestore REST API OAuth2)
+FIREBASE_CLIENT_EMAIL=
+FIREBASE_PRIVATE_KEY=
+
+# Opsional: header `X-Internal-Secret` untuk endpoint retry outbox notifikasi
+INTERNAL_CRON_SECRET=

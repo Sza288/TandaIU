@@ -62,6 +62,10 @@ export function describeScheduleChanges(fields: readonly ScheduleTriggerField[])
   return fields.map((field) => `${SCHEDULE_FIELD_LABELS[field]} berubah`);
 }
 
+function isActiveEnrollment(enrollment: FirestoreData): boolean {
+  return enrollment.active !== false;
+}
+
 export function collectEnrollmentUids(
   enrollments: readonly FirestoreData[],
   classId: string,
@@ -72,6 +76,7 @@ export function collectEnrollmentUids(
   const uids = new Set<string>();
   for (const enrollment of enrollments) {
     if (readNonEmptyString(enrollment.classId) !== target) continue;
+    if (!isActiveEnrollment(enrollment)) continue;
     const uid = readNonEmptyString(enrollment.praktikanId);
     if (uid) uids.add(uid);
   }
@@ -98,4 +103,42 @@ export function collectScheduleRecipientUids(
 
 export function collectPermitRecipientUid(permit: FirestoreData): string | null {
   return readNonEmptyString(permit.studentId);
+}
+
+export type PaymentNotificationEventType =
+  | 'payment_action_required'
+  | 'payment_success'
+  | 'payment_failed';
+
+const TERMINAL_PAYMENT_STATUSES = new Set(['success', 'failed', 'expired', 'cancelled']);
+
+export function isFineCreatedChange(change: FirestoreChange): boolean {
+  return change.before === null && change.after !== null;
+}
+
+export function collectFineRecipientUid(fine: FirestoreData): string | null {
+  return readNonEmptyString(fine.uid);
+}
+
+export function getPaymentNotificationEvent(
+  change: FirestoreChange,
+): PaymentNotificationEventType | null {
+  if (!change.after) return null;
+
+  const beforeStatus = readNonEmptyString(change.before?.status);
+  const afterStatus = readNonEmptyString(change.after.status);
+  if (!afterStatus || beforeStatus === afterStatus) return null;
+
+  if (beforeStatus !== null && TERMINAL_PAYMENT_STATUSES.has(beforeStatus)) {
+    return null;
+  }
+
+  if (afterStatus === 'pending') return 'payment_action_required';
+  if (afterStatus === 'success') return 'payment_success';
+  if (afterStatus === 'failed' || afterStatus === 'expired') return 'payment_failed';
+  return null;
+}
+
+export function collectPaymentRecipientUid(payment: FirestoreData): string | null {
+  return readNonEmptyString(payment.uid);
 }

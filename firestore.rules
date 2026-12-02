@@ -39,6 +39,7 @@ service cloud.firestore {
     function isAslab() {
       return isSignedIn()
         && exists(userPath(request.auth.uid))
+        && get(userPath(request.auth.uid)).data.keys().hasAll(['role', 'name', 'email'])
         && get(userPath(request.auth.uid)).data.role == 'aslab'
         && get(userPath(request.auth.uid)).data.name is string
         && get(userPath(request.auth.uid)).data.email is string
@@ -46,6 +47,33 @@ service cloud.firestore {
           !get(userPath(request.auth.uid)).data.keys().hasAny(['active'])
           || get(userPath(request.auth.uid)).data.active == true
         );
+    }
+
+    // Asprak memakai scope turunan backend dari `asprakAssignments`.
+    // Firestore Rules tidak dapat menjalankan query ke assignment, sehingga
+    // `syncAsprakAccess` menulis dokumen deterministic di dua koleksi berikut.
+    function validAsprakProfile(data) {
+      return data.role == 'asprak'
+        && data.name is string
+        && data.email is string;
+    }
+
+    function isAsprak() {
+      return isSignedIn()
+        && exists(userPath(request.auth.uid))
+        && validAsprakProfile(get(userPath(request.auth.uid)).data);
+    }
+
+    function asprakHasClassAccess(classId) {
+      return isAsprak()
+        && classId is string
+        && exists(/databases/$(database)/documents/asprakClassAccess/$(classId + '_' + request.auth.uid));
+    }
+
+    function asprakHasScheduleAccess(scheduleId) {
+      return isAsprak()
+        && scheduleId is string
+        && exists(/databases/$(database)/documents/asprakScheduleAccess/$(scheduleId + '_' + request.auth.uid));
     }
 
     function courseMatchesSemester(courseId, semester, parity) {
@@ -298,6 +326,24 @@ service cloud.firestore {
         && session.assistantUid == request.auth.uid
         && session.semesterParity == request.auth.token.assistantSemesterParity
         && assistantOwnsClassData(classData);
+    }
+
+    function asprakSessionInScope(session) {
+      return isAsprak()
+        && ((session.classId is string && asprakHasClassAccess(session.classId))
+          || (session.keys().hasAny(['scheduleId'])
+            && session.scheduleId is string
+            && asprakHasScheduleAccess(session.scheduleId)));
+    }
+
+    function canManageSession(sessionId) {
+      let sessionPath = /databases/$(database)/documents/sessions/$(sessionId);
+      return exists(sessionPath) && canManageSessionData(get(sessionPath).data);
+    }
+
+    function canManageSessionData(session) {
+      return (isAssistant() && assistantOwnsSessionData(session))
+        || (isAsprak() && asprakSessionInScope(session) && validSessionShape(session));
     }
 
     function sessionRecordInAssistantScope(data) {
@@ -715,7 +761,7 @@ service cloud.firestore {
     }
 
     function validAttendanceCancellation(existing, incoming) {
-      return assistantOwnsSession(existing.sessionId)
+      return canManageSession(existing.sessionId)
         && existing.status == 'hadir'
         && incoming.status == 'dibatalkan'
         && incoming.sessionId == existing.sessionId
@@ -879,6 +925,10 @@ service cloud.firestore {
         || (
           praktikanEnrolledInClass(classId)
           && validClass(resource.data)
+        )
+        || (
+          asprakHasClassAccess(classId)
+          && validClass(resource.data)
         );
 
       allow list: if isAslab()
@@ -887,7 +937,8 @@ service cloud.firestore {
           && resource.data.assistantUid == request.auth.uid
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
         )
-        || praktikanEnrolledInClass(classId);
+        || praktikanEnrolledInClass(classId)
+        || asprakHasClassAccess(classId);
 
       allow create: if validClass(request.resource.data)
         && isAssistant()
@@ -916,7 +967,9 @@ service cloud.firestore {
           isAssistant()
           && scheduleRecordInAssistantScope(resource.data)
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
-        );
+        )
+        || asprakHasClassAccess(resource.data.classId)
+        || asprakHasScheduleAccess(scheduleId);
 
       allow list: if isAslab()
         || (
@@ -928,7 +981,9 @@ service cloud.firestore {
           isAssistant()
           && resource.data.assistantUid == request.auth.uid
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
-        );
+        )
+        || asprakHasClassAccess(resource.data.classId)
+        || asprakHasScheduleAccess(scheduleId);
 
       allow create: if scheduleRecordInAssistantScope(request.resource.data);
 
@@ -949,6 +1004,10 @@ service cloud.firestore {
           isAssistant()
           && resource.data.assistantUid == request.auth.uid
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        )
+        || (
+          validSession(resource.data)
+          && asprakSessionInScope(resource.data)
         );
 
       allow list: if isAslab()
@@ -961,7 +1020,8 @@ service cloud.firestore {
           isAssistant()
           && resource.data.assistantUid == request.auth.uid
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
-        );
+        )
+        || asprakSessionInScope(resource.data);
 
       allow create: if sessionRecordInAssistantScope(request.resource.data)
         && request.resource.data.status == 'terjadwal'
@@ -1012,6 +1072,11 @@ service cloud.firestore {
           isAssistant()
           && validEnrollment(resource.data, enrollmentId)
           && assistantOwnsClass(resource.data.classId)
+        )
+        || (
+          isAsprak()
+          && validEnrollment(resource.data, enrollmentId)
+          && asprakHasClassAccess(resource.data.classId)
         );
 
       allow list: if isAslab()
@@ -1025,6 +1090,11 @@ service cloud.firestore {
           && resource.data.keys().hasAll(['classId'])
           && resource.data.classId is string
           && assistantOwnsClass(resource.data.classId)
+        )
+        || (
+          isAsprak()
+          && resource.data.classId is string
+          && asprakHasClassAccess(resource.data.classId)
         );
 
       allow create: if validEnrollment(
@@ -1112,7 +1182,8 @@ service cloud.firestore {
     }
 
     match /attendances/{attendanceId} {
-      allow get: if (
+      allow get: if isAslab()
+        || (
           isPraktikan()
           && resource == null
         )
@@ -1121,13 +1192,14 @@ service cloud.firestore {
           && resource.data.praktikanId == request.auth.uid
           && attendanceId == resource.data.sessionId + '_' + request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
-      allow list: if (
+      allow list: if isAslab()
+        || (
           isPraktikan()
           && resource.data.praktikanId == request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
       allow create: if validAttendanceCreate(
         request.resource.data,
@@ -1151,13 +1223,13 @@ service cloud.firestore {
           isPraktikan()
           && resource.data.studentId == request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
       allow list: if (
           isPraktikan()
           && resource.data.studentId == request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
       allow create: if isPraktikan()
         && request.resource.data.keys().hasAll([
@@ -1221,13 +1293,13 @@ service cloud.firestore {
           isPraktikan()
           && resource.data.studentId == request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
       allow list: if (
           isPraktikan()
           && resource.data.studentId == request.auth.uid
         )
-        || assistantOwnsSession(resource.data.sessionId);
+        || canManageSession(resource.data.sessionId);
 
       allow create: if isPraktikan()
         && request.resource.data.keys().hasAll([
@@ -1323,12 +1395,50 @@ service cloud.firestore {
     }
 
     match /asprakAssignments/{assignmentId} {
-      allow get, list: if isAslab();
+      allow get, list: if isAslab()
+        || (isAsprak() && resource.data.uid == request.auth.uid);
       allow create: if isAslab()
         && validAsprakAssignment(request.resource.data, assignmentId);
       allow update: if isAslab()
         && validAsprakAssignment(request.resource.data, assignmentId);
       allow delete: if false;
+    }
+
+    // Scope turunan Asprak (hanya ditulis backend `syncAsprakAccess` via Admin SDK).
+    match /asprakClassAccess/{accessId} {
+      allow get, list: if isAsprak() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /asprakScheduleAccess/{accessId} {
+      allow get, list: if isAsprak() && resource.data.uid == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    // Tagihan dapat dibaca oleh:
+    // 1. Pemilik tagihan (Praktikan, S4-SRS-21)
+    // 2. Aslab (monitoring laporan keuangan, S4-SRS-14)
+    // 3. Asprak/Asisten yang berwenang atas sesi terkait (S4-UI-18, read-only)
+    // Semua penulisan dilakukan backend agar status tidak dapat dimanipulasi client.
+    match /fines/{fineId} {
+      allow get, list: if isAslab()
+        || (isSignedIn() && resource.data.uid == request.auth.uid)
+        || (resource.data.sessionId is string && canManageSession(resource.data.sessionId));
+      allow create, update, delete: if false;
+    }
+
+    // Transaksi pembayaran pribadi hanya dapat dibaca pemiliknya atau Aslab (S4-SRS-14/24/27).
+    // Asprak tidak memiliki akses baca/tulis pada transaksi pembayaran Praktikan.
+    match /payments/{paymentId} {
+      allow get, list: if isAslab()
+        || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // Audit log hanya dapat dibaca Aslab (monitoring); client dilarang menulis/mengubah.
+    match /paymentAuditLogs/{logId} {
+      allow get, list: if isAslab();
+      allow create, update, delete: if false;
     }
 
     match /{document=**} {

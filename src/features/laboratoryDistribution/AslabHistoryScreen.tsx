@@ -1,170 +1,499 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BottomNav from '../../components/BottomNav';
-import DashboardHeroCard from '../../components/DashboardHeroCard';
+import StatusBadge from '../../components/StatusBadge';
+import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
+import { useClasses } from '../../hooks/useClasses';
 import { useLaboratories } from '../../hooks/useLaboratories';
+import { useAslabReportingData } from '../../hooks/useReportingData';
 import { useSessions } from '../../hooks/useSessions';
-import { colors, fonts, radius, spacing } from '../../theme';
-import { formatDateLong, formatTimeRange } from '../../utils/format';
+import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { getCourseById } from '../../utils/academic';
+import { formatDateLong, formatDateTime, formatTimeRange } from '../../utils/format';
 import { getMeetingNumber } from '../../utils/session';
-import type { FineSummary } from '../../types';
+import { useAuthSession } from '../auth/AuthSessionContext';
 import {
-  resolveMockSessionMeta,
-  resolveMockStudentName,
-  subscribeToFinancialHistory,
-  type FinancialHistoryData,
-  type FinancialHistoryMode,
-} from './financialHistory';
+  FINE_STATUSES,
+  FINE_STATUS_LABELS,
+  type FineStatus,
+} from '../payment/payment.types';
+import { formatRupiah } from '../payment/payment.utils';
+import {
+  buildAttendanceRecapCsv,
+  buildFinesCsv,
+  buildReportFilename,
+} from '../reporting/csvExporter';
+import ExportConfirmModal, { type ExportScopeChoice } from '../reporting/ExportConfirmModal';
+import { saveAndShareExportFile } from '../reporting/fileDownload';
+import FinancialCharts from '../reporting/FinancialCharts';
+import {
+  buildAttendanceRecapPdf,
+  buildFinesReportPdf,
+} from '../reporting/pdfExporter';
+import {
+  DEFAULT_ATTENDANCE_RECAP_FILTER,
+  DEFAULT_FINE_FILTER,
+  type AttendanceRecapFilterState,
+  type AuditLogEntry,
+  type ExportScopeOption,
+  type FineFilterState,
+  type FineSortKey,
+  type ReportPeriodKey,
+} from '../reporting/reporting.types';
+import {
+  buildMultiClassAttendanceRecap,
+  computeFinancialStatistics,
+  enrichFineRecords,
+  filterAndSortFines,
+  resolvePeriodRange,
+} from '../reporting/reporting.utils';
 
-type HistoryTab = 'denda' | 'sesi';
-type FineFilter = 'semua' | 'paid' | 'unpaid';
+type HistoryTab = 'denda' | 'statistik' | 'kehadiran' | 'audit';
 
-const MODES: { key: FinancialHistoryMode; label: string }[] = [
+type ExportModalState = {
+  target: 'fines' | 'attendance';
+  format: 'csv' | 'pdf';
+};
+
+type FeedbackBanner = {
+  tone: 'success' | 'error';
+  message: string;
+};
+
+const PERIOD_OPTIONS: { key: ReportPeriodKey; label: string }[] = [
+  { key: 'semua', label: 'Semua' },
   { key: 'hari', label: 'Hari' },
   { key: 'minggu', label: 'Minggu' },
   { key: 'bulan', label: 'Bulan' },
+  { key: 'custom', label: 'Tanggal' },
 ];
 
-const FINE_STATUS: Record<FineSummary['status'], { label: string; bg: string; fg: string }> = {
-  unpaid: { label: 'Belum Bayar', bg: colors.warningBg, fg: colors.warning },
-  pending: { label: 'Menunggu', bg: colors.warningBg, fg: colors.warning },
-  paid: { label: 'Lunas', bg: colors.successBg, fg: colors.success },
-  failed: { label: 'Gagal', bg: colors.dangerBg, fg: colors.danger },
-  cancelled: { label: 'Dibatalkan', bg: colors.neutralBg, fg: colors.neutral },
+const SORT_OPTIONS: { key: FineSortKey; label: string }[] = [
+  { key: 'date_desc', label: 'Terbaru' },
+  { key: 'date_asc', label: 'Terlama' },
+  { key: 'amount_desc', label: 'Nominal Tertinggi' },
+  { key: 'amount_asc', label: 'Nominal Terendah' },
+];
+
+const FINE_STATUS_STYLE: Record<FineStatus, { label: string; bg: string; fg: string }> = {
+  unpaid: { label: FINE_STATUS_LABELS.unpaid, bg: colors.warningBg, fg: colors.warning },
+  pending: { label: FINE_STATUS_LABELS.pending, bg: colors.warningBg, fg: colors.warning },
+  paid: { label: FINE_STATUS_LABELS.paid, bg: colors.successBg, fg: colors.success },
+  failed: { label: FINE_STATUS_LABELS.failed, bg: colors.dangerBg, fg: colors.danger },
+  cancelled: { label: FINE_STATUS_LABELS.cancelled, bg: colors.neutralBg, fg: colors.neutral },
 };
 
-function formatRupiah(amount: number): string {
-  return `Rp ${amount.toLocaleString('id-ID')}`;
-}
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  payment_created: 'Inisiasi Pembayaran',
+  payment_create_failed: 'Gagal Membuat Transaksi',
+  webhook_status_update: 'Webhook Midtrans',
+  verify_payment_status: 'Verifikasi Pembayaran',
+  permit_approved_fine_cancelled: 'Izin Disetujui · Denda Dibatalkan',
+  permit_approved_reconciliation: 'Izin Disetujui · Perlu Rekonsiliasi',
+  permit_rejected: 'Izin Ditolak',
+};
 
 export default function AslabHistoryScreen() {
+  const auth = useAuthSession();
+  const profile = auth?.status === 'authenticated' ? auth.profile : null;
+  const reporting = useAslabReportingData();
   const { data: sessions } = useSessions();
+  const { data: classes } = useClasses();
   const laboratories = useLaboratories();
-  const [mode, setMode] = useState<FinancialHistoryMode>('minggu');
-  const [activeTab, setActiveTab] = useState<HistoryTab>('denda');
-  const [fineFilter, setFineFilter] = useState<FineFilter>('semua');
-  const [financial, setFinancial] = useState<FinancialHistoryData>({
-    fines: [],
-    payments: [],
-  });
+  const courseCatalog = useAslabCourseCatalog(profile?.role === 'aslab' ? profile.uid : null);
 
-  const rangeDays = mode === 'hari' ? 1 : mode === 'minggu' ? 7 : 30;
+  const [activeTab, setActiveTab] = useState<HistoryTab>('denda');
+  const [fineFilter, setFineFilter] = useState<FineFilterState>(DEFAULT_FINE_FILTER);
+  const [showFilters, setShowFilters] = useState(false);
+  const [attendanceFilter, setAttendanceFilter] = useState<AttendanceRecapFilterState>(
+    DEFAULT_ATTENDANCE_RECAP_FILTER,
+  );
+  const [showAttendanceFilters, setShowAttendanceFilters] = useState(false);
+
+  const [exportModal, setExportModal] = useState<ExportModalState | null>(null);
+  const [exportScope, setExportScope] = useState<ExportScopeOption>('filtered');
+  const [exporting, setExporting] = useState(false);
+  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
   const labNameById = useMemo(
     () => new Map(laboratories.data.map((lab) => [lab.id, lab.name])),
     [laboratories.data],
   );
-  const sessionById = useMemo(
-    () => new Map(sessions.map((session) => [session.id, session])),
+  const courseNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    courseCatalog.data.forEach((course) => map.set(course.id, course.name));
+    sessions.forEach((session) => {
+      if (session.courseId && session.practicumName && !map.has(session.courseId)) {
+        map.set(session.courseId, session.practicumName);
+      }
+    });
+    return map;
+  }, [courseCatalog.data, sessions]);
+
+  const allEnrichedFines = useMemo(
+    () =>
+      enrichFineRecords({
+        fines: reporting.fines,
+        payments: reporting.payments,
+        sessions,
+        classes,
+        enrollments: reporting.enrollments,
+        students: reporting.students,
+        laboratories: laboratories.data,
+        courseNameById,
+      }),
+    [
+      reporting.fines,
+      reporting.payments,
+      sessions,
+      classes,
+      reporting.enrollments,
+      reporting.students,
+      laboratories.data,
+      courseNameById,
+    ],
+  );
+
+  const filteredFines = useMemo(
+    () => filterAndSortFines(allEnrichedFines, fineFilter),
+    [allEnrichedFines, fineFilter],
+  );
+
+  const filteredStats = useMemo(
+    () => computeFinancialStatistics(filteredFines, reporting.payments),
+    [filteredFines, reporting.payments],
+  );
+
+  const attendanceRows = useMemo(
+    () =>
+      buildMultiClassAttendanceRecap({
+        sessions,
+        attendances: reporting.attendances,
+        enrollments: reporting.enrollments,
+        classes,
+        students: reporting.students,
+        courseNameById,
+        filter: attendanceFilter,
+      }),
+    [
+      sessions,
+      reporting.attendances,
+      reporting.enrollments,
+      classes,
+      reporting.students,
+      courseNameById,
+      attendanceFilter,
+    ],
+  );
+
+  const closedSessions = useMemo(
+    () =>
+      sessions
+        .filter((session) => session.status === 'ditutup')
+        .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt)),
     [sessions],
   );
 
-  const closedSessions = useMemo(() => {
-    const from = new Date();
-    from.setDate(from.getDate() - rangeDays);
-    const fromTime = from.getTime();
-    return sessions
-      .filter((session) => session.status === 'ditutup' && Date.parse(session.startsAt) >= fromTime)
-      .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt));
-  }, [rangeDays, sessions]);
+  // Pilihan filter unik dari data aktual Firestore
+  const classOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    classes.forEach((c) => map.set(c.id, `Kelas ${c.className}`));
+    allEnrichedFines.forEach((f) => {
+      if (f.classId && !map.has(f.classId)) map.set(f.classId, `Kelas ${f.className}`);
+    });
+    return [...map.entries()].map(([id, label]) => ({ id, label }));
+  }, [classes, allEnrichedFines]);
 
-  useEffect(() => {
-    const from = new Date();
-    from.setDate(from.getDate() - rangeDays);
-    const unsubscribe = subscribeToFinancialHistory(
-      { from: from.toISOString(), to: new Date().toISOString(), mode },
-      setFinancial,
+  const courseOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    courseNameById.forEach((name, id) => map.set(id, name));
+    allEnrichedFines.forEach((f) => {
+      if (f.courseId && !map.has(f.courseId)) map.set(f.courseId, f.courseName);
+    });
+    return [...map.entries()].map(([id, label]) => ({ id, label }));
+  }, [courseNameById, allEnrichedFines]);
+
+  const sessionOptions = useMemo(
+    () =>
+      sessions
+        .filter(
+          (s) =>
+            (!fineFilter.classId || s.classId === fineFilter.classId)
+            && (!fineFilter.courseId || s.courseId === fineFilter.courseId),
+        )
+        .map((s) => ({
+          id: s.id,
+          label: `${s.practicumName} · Kls ${s.className} (P${getMeetingNumber(s, sessions)})`,
+        })),
+    [sessions, fineFilter.classId, fineFilter.courseId],
+  );
+
+  const hasActiveFineFilter =
+    Boolean(
+      fineFilter.searchQuery.trim()
+        || fineFilter.classId
+        || fineFilter.courseId
+        || fineFilter.sessionId
+        || fineFilter.status !== 'all'
+        || fineFilter.period !== 'semua'
+        || fineFilter.dateFrom
+        || fineFilter.dateTo
+        || fineFilter.sortBy !== 'date_desc',
     );
-    return unsubscribe;
-  }, [mode, rangeDays]);
 
-  const paidCount = useMemo(
-    () => financial.fines.filter((fine) => fine.status === 'paid').length,
-    [financial.fines],
+  const hasActiveAttendanceFilter =
+    Boolean(
+      attendanceFilter.searchQuery.trim()
+        || attendanceFilter.classId
+        || attendanceFilter.courseId
+        || attendanceFilter.dateFrom
+        || attendanceFilter.dateTo,
+    );
+
+  // Hitung himpunan data untuk setiap opsi cakupan ekspor denda
+  const classOnlyFines = useMemo(
+    () =>
+      fineFilter.classId
+        ? allEnrichedFines.filter((item) => item.classId === fineFilter.classId)
+        : allEnrichedFines,
+    [allEnrichedFines, fineFilter.classId],
   );
-  const unpaidCount = useMemo(
-    () => financial.fines.filter((fine) => fine.status === 'unpaid' || fine.status === 'pending').length,
-    [financial.fines],
+
+  const periodOnlyFines = useMemo(
+    () =>
+      filterAndSortFines(allEnrichedFines, {
+        ...DEFAULT_FINE_FILTER,
+        period: fineFilter.period,
+        dateFrom: fineFilter.dateFrom,
+        dateTo: fineFilter.dateTo,
+      }),
+    [allEnrichedFines, fineFilter.period, fineFilter.dateFrom, fineFilter.dateTo],
   );
-  const filteredFines = useMemo(() => {
-    if (fineFilter === 'paid') {
-      return financial.fines.filter((fine) => fine.status === 'paid');
+
+  const selectedFinesForExport = useMemo(() => {
+    if (exportScope === 'all') return allEnrichedFines;
+    if (exportScope === 'by_class') return classOnlyFines;
+    if (exportScope === 'by_period') return periodOnlyFines;
+    return filteredFines;
+  }, [exportScope, allEnrichedFines, classOnlyFines, periodOnlyFines, filteredFines]);
+
+  const fineScopeChoices: ExportScopeChoice[] = useMemo(() => {
+    const classLabel = fineFilter.classId
+      ? classOptions.find((c) => c.id === fineFilter.classId)?.label ?? fineFilter.classId
+      : 'Semua kelas';
+    const periodLabel = resolvePeriodRange(fineFilter).label;
+    return [
+      {
+        key: 'filtered',
+        label: 'Sesuai filter aktif',
+        description: hasActiveFineFilter
+          ? 'Menggunakan seluruh filter & pencarian yang sedang dipilih.'
+          : 'Sama dengan seluruh data saat ini.',
+        count: filteredFines.length,
+      },
+      {
+        key: 'all',
+        label: 'Seluruh data denda',
+        description: 'Mengekspor semua denda dalam cakupan akses Anda.',
+        count: allEnrichedFines.length,
+      },
+      {
+        key: 'by_class',
+        label: `Berdasarkan kelas (${classLabel})`,
+        description: 'Hanya denda pada kelas terpilih tanpa filter status/pencarian.',
+        count: classOnlyFines.length,
+      },
+      {
+        key: 'by_period',
+        label: `Berdasarkan periode (${periodLabel})`,
+        description: 'Hanya denda pada rentang waktu yang dipilih.',
+        count: periodOnlyFines.length,
+      },
+    ];
+  }, [
+    fineFilter,
+    classOptions,
+    hasActiveFineFilter,
+    filteredFines.length,
+    allEnrichedFines.length,
+    classOnlyFines.length,
+    periodOnlyFines.length,
+  ]);
+
+  const exportContextLabel = useMemo(() => {
+    if (!exportModal) return '';
+    if (exportModal.target === 'attendance') {
+      if (attendanceFilter.classId) {
+        return classOptions.find((c) => c.id === attendanceFilter.classId)?.label ?? 'Kelas';
+      }
+      if (attendanceFilter.courseId) {
+        return courseOptions.find((c) => c.id === attendanceFilter.courseId)?.label ?? 'Praktikum';
+      }
+      return 'Semua_Kelas';
     }
-    if (fineFilter === 'unpaid') {
-      return financial.fines.filter((fine) => fine.status === 'unpaid' || fine.status === 'pending');
+    if (exportScope === 'all') return 'Semua_Praktikum';
+    if (exportScope === 'by_class' && fineFilter.classId) {
+      return classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Kelas';
     }
-    return financial.fines;
-  }, [financial.fines, fineFilter]);
+    if (fineFilter.courseId) {
+      return courseOptions.find((c) => c.id === fineFilter.courseId)?.label ?? 'Praktikum';
+    }
+    if (fineFilter.classId) {
+      return classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Kelas';
+    }
+    return 'Semua_Praktikum';
+  }, [exportModal, exportScope, attendanceFilter, fineFilter, classOptions, courseOptions]);
 
-  const totalDenda = useMemo(
-    () => financial.fines.reduce((sum, fine) => sum + fine.amount, 0),
-    [financial.fines],
-  );
-  const totalFilteredDenda = useMemo(
-    () => filteredFines.reduce((sum, fine) => sum + fine.amount, 0),
-    [filteredFines],
-  );
+  const exportFilename = useMemo(() => {
+    if (!exportModal) return '';
+    return buildReportFilename({
+      prefix: exportModal.target === 'fines' ? 'Laporan_Denda' : 'Rekap_Kehadiran',
+      contextLabel: exportContextLabel,
+      extension: exportModal.format,
+    });
+  }, [exportModal, exportContextLabel]);
 
-  const fineFilters: { key: FineFilter; label: string }[] = [
-    { key: 'semua', label: `Semua (${financial.fines.length})` },
-    { key: 'paid', label: `Lunas (${paidCount})` },
-    { key: 'unpaid', label: `Belum bayar (${unpaidCount})` },
-  ];
+  const handleConfirmExport = async () => {
+    if (!exportModal || exporting) return;
+    setExporting(true);
+    setFeedback(null);
+    try {
+      if (exportModal.target === 'fines') {
+        const targetRecords = selectedFinesForExport;
+        if (exportModal.format === 'csv') {
+          const csv = buildFinesCsv(targetRecords);
+          await saveAndShareExportFile({
+            filename: exportFilename,
+            mimeType: 'text/csv;charset=utf-8',
+            uti: 'public.comma-separated-values-text',
+            dialogTitle: 'Simpan Laporan Denda CSV',
+            content: csv,
+          });
+        } else {
+          const stats = computeFinancialStatistics(targetRecords, reporting.payments);
+          const courseLabel = fineFilter.courseId && exportScope !== 'all'
+            ? courseOptions.find((c) => c.id === fineFilter.courseId)?.label ?? 'Semua Mata Praktikum'
+            : 'Semua Mata Praktikum';
+          const classLabel = fineFilter.classId && (exportScope === 'filtered' || exportScope === 'by_class')
+            ? classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Semua Kelas'
+            : 'Semua Kelas';
+          const periodLabel = exportScope === 'all' || exportScope === 'by_class'
+            ? 'Semua Periode'
+            : resolvePeriodRange(fineFilter).label;
+          const scopeDesc = fineScopeChoices.find((s) => s.key === exportScope)?.label ?? 'Sesuai filter';
+
+          const pdfBytes = buildFinesReportPdf(targetRecords, stats, {
+            courseLabel,
+            classLabel,
+            periodLabel,
+            scopeDescription: scopeDesc,
+            generatedByName: profile?.name,
+            generatedByRole: profile?.role === 'aslab' ? 'Asisten Laboratorium' : profile?.role,
+          });
+          await saveAndShareExportFile({
+            filename: exportFilename,
+            mimeType: 'application/pdf',
+            uti: 'com.adobe.pdf',
+            dialogTitle: 'Simpan Laporan Denda PDF',
+            content: pdfBytes,
+          });
+        }
+      } else {
+        if (exportModal.format === 'csv') {
+          const csv = buildAttendanceRecapCsv(attendanceRows);
+          await saveAndShareExportFile({
+            filename: exportFilename,
+            mimeType: 'text/csv;charset=utf-8',
+            uti: 'public.comma-separated-values-text',
+            dialogTitle: 'Simpan Rekap Kehadiran CSV',
+            content: csv,
+          });
+        } else {
+          const pdfBytes = buildAttendanceRecapPdf(attendanceRows, {
+            courseLabel: attendanceFilter.courseId
+              ? courseOptions.find((c) => c.id === attendanceFilter.courseId)?.label ?? 'Semua Mata Praktikum'
+              : 'Semua Mata Praktikum',
+            classLabel: attendanceFilter.classId
+              ? classOptions.find((c) => c.id === attendanceFilter.classId)?.label ?? 'Semua Kelas'
+              : 'Semua Kelas',
+            periodLabel:
+              attendanceFilter.dateFrom || attendanceFilter.dateTo
+                ? `${attendanceFilter.dateFrom || '...'} s.d. ${attendanceFilter.dateTo || '...'}`
+                : 'Semua Periode',
+            generatedByName: profile?.name,
+            generatedByRole: profile?.role === 'aslab' ? 'Asisten Laboratorium' : profile?.role,
+          });
+          await saveAndShareExportFile({
+            filename: exportFilename,
+            mimeType: 'application/pdf',
+            uti: 'com.adobe.pdf',
+            dialogTitle: 'Simpan Rekap Kehadiran PDF',
+            content: pdfBytes,
+          });
+        }
+      }
+
+      setExportModal(null);
+      setFeedback({
+        tone: 'success',
+        message: `File ${exportFilename} berhasil dibuat.`,
+      });
+    } catch (error) {
+      setExportModal(null);
+      setFeedback({
+        tone: 'error',
+        message: error instanceof Error ? error.message : 'Ekspor file gagal diproses.',
+      });
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false }} />
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Riwayat</Text>
-          <View style={styles.periodPills}>
-            {MODES.map((item) => {
-              const active = item.key === mode;
-              return (
-                <Pressable
-                  key={item.key}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setMode(item.key)}
-                  style={({ pressed }) => [
-                    styles.periodChip,
-                    active && styles.periodChipActive,
-                    pressed && !active && styles.periodChipPressed,
-                  ]}
-                >
-                  <Text style={[styles.periodText, active && styles.periodTextActive]}>
-                    {item.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+      <View style={styles.topBar}>
+        <View style={styles.topBarCopy}>
+          <Text style={styles.eyebrow}>Administrasi Aslab</Text>
+          <Text style={styles.headerTitle}>Riwayat &amp; Denda</Text>
         </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Muat ulang data laporan"
+          onPress={reporting.retry}
+          style={styles.refreshBtn}
+        >
+          <Ionicons name="refresh" size={18} color={colors.primaryDark} />
+        </Pressable>
+      </View>
 
-        <DashboardHeroCard
-          eyebrow={`Total denda (${mode})`}
-          primaryValue={formatRupiah(totalDenda)}
-          icon="receipt-outline"
-          stats={[
-            { label: 'Lunas', value: String(paidCount), icon: 'checkmark-circle-outline' },
-            { label: 'Belum bayar', value: String(unpaidCount), icon: 'time-outline' },
-            { label: 'Sesi selesai', value: String(closedSessions.length), icon: 'book-outline' },
-          ]}
-        />
-
-        <View style={styles.overviewSection}>
-          <View style={styles.folderTabRow}>
+      {/* Navigasi 4 Tab */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.tabBarWrap}
+        contentContainerStyle={styles.tabStrip}
+      >
+        {([
+          { key: 'denda', label: `Denda (${filteredFines.length})` },
+          { key: 'statistik', label: 'Statistik' },
+          { key: 'kehadiran', label: `Kehadiran (${attendanceRows.length})` },
+          { key: 'audit', label: `Audit (${reporting.auditLogs.length})` },
+        ] as const).map((item) => {
+          const active = item.key === activeTab;
+          return (
             <Pressable
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === 'denda' }}
@@ -187,122 +516,282 @@ export default function AslabHistoryScreen() {
               </View>
               {activeTab === 'denda' ? <View style={styles.folderIndicator} /> : null}
             </Pressable>
+          );
+        })}
+      </ScrollView>
 
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'sesi' }}
-              onPress={() => setActiveTab('sesi')}
-              style={({ pressed }) => [
-                styles.folderTab,
-                activeTab === 'sesi' && styles.folderTabActive,
-                pressed && activeTab !== 'sesi' && styles.folderTabPressed,
-              ]}
-            >
-              <View style={styles.folderTabLabelRow}>
-                <Text style={[styles.folderTabText, activeTab === 'sesi' && styles.folderTabTextActive]}>
-                  Aktivitas Sesi
-                </Text>
-                <View style={[styles.folderCountPill, activeTab === 'sesi' && styles.folderCountPillActive]}>
-                  <Text style={[styles.folderCountText, activeTab === 'sesi' && styles.folderCountTextActive]}>
-                    {closedSessions.length}
-                  </Text>
-                </View>
-              </View>
-              {activeTab === 'sesi' ? <View style={styles.folderIndicator} /> : null}
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        {feedback ? (
+          <View
+            style={[
+              styles.feedbackBanner,
+              feedback.tone === 'success' ? styles.feedbackSuccess : styles.feedbackError,
+            ]}
+          >
+            <Ionicons
+              name={feedback.tone === 'success' ? 'checkmark-circle' : 'alert-circle'}
+              size={18}
+              color={feedback.tone === 'success' ? colors.success : colors.danger}
+            />
+            <Text style={styles.feedbackText}>{feedback.message}</Text>
+            <Pressable onPress={() => setFeedback(null)} accessibilityLabel="Tutup pesan">
+              <Ionicons name="close" size={16} color={colors.textSecondary} />
             </Pressable>
           </View>
+        ) : null}
 
-          {activeTab === 'denda' ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.subFilterStrip}
-            >
-              {fineFilters.map((item) => {
-                const selected = fineFilter === item.key;
-                return (
-                  <Pressable
-                    key={item.key}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => setFineFilter(item.key)}
-                    style={({ pressed }) => [
-                      styles.subFilterPill,
-                      selected && styles.subFilterPillSelected,
-                      pressed && !selected && styles.subFilterPillPressed,
-                    ]}
-                  >
-                    <Text style={[styles.subFilterText, selected && styles.subFilterTextSelected]}>
-                      {item.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
+        {reporting.error ? (
+          <View style={styles.errorBanner}>
+            <Ionicons name="cloud-offline-outline" size={18} color={colors.danger} />
+            <Text style={styles.errorText}>{reporting.error}</Text>
+            <Pressable onPress={reporting.retry} style={styles.retryLink}>
+              <Text style={styles.retryLinkText}>Coba Lagi</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
-          <View style={styles.groupedCard}>
-            <View style={styles.groupedHeader}>
-              <View style={styles.groupedHeaderLeft}>
-                <Ionicons
-                  name={activeTab === 'denda' ? 'receipt' : 'time'}
-                  size={14}
-                  color={colors.primary}
-                />
-                <Text style={styles.groupedHeaderTitle}>
-                  {activeTab === 'denda'
-                    ? `Total: ${formatRupiah(totalFilteredDenda)}`
-                    : `Sesi ditutup (${mode})`}
+        {reporting.loading ? (
+          <View style={styles.loadingCard}>
+            <ActivityIndicator color={colors.primary} />
+            <Text style={styles.loadingText}>Memuat data aktual dari Firestore...</Text>
+          </View>
+        ) : null}
+
+        {/* TAB 1: KEUANGAN DENDA + FILTER + EKSPOR CSV/PDF */}
+        {activeTab === 'denda' ? (
+          <>
+            <View style={styles.summaryPanel}>
+              <View style={styles.summaryCell}>
+                <Text style={styles.summaryLabel}>Total denda aktif</Text>
+                <Text style={styles.summaryValue}>{formatRupiah(filteredStats.totalFineAmount)}</Text>
+                <Text style={styles.summarySub}>
+                  Lunas {formatRupiah(filteredStats.paidAmount)} ({filteredStats.paidCount}) · Belum{' '}
+                  {filteredStats.unpaidCount + filteredStats.pendingCount + filteredStats.failedCount}
                 </Text>
               </View>
-              <View style={styles.headerCountPill}>
-                <Text style={styles.headerCountText}>
-                  {activeTab === 'denda' ? filteredFines.length : closedSessions.length}
-                </Text>
+              <View style={styles.summaryDivider} />
+              <View style={styles.summaryRightCell}>
+                <Text style={styles.summaryLabel}>Hasil</Text>
+                <Text style={styles.summaryCount}>{filteredFines.length}</Text>
+                <Text style={styles.summarySub}>dari {allEnrichedFines.length}</Text>
               </View>
             </View>
 
-            {activeTab === 'denda' ? (
-              filteredFines.length === 0 ? (
-                <View style={styles.emptyCardBody}>
-                  <View style={styles.emptyIconCircle}>
-                    <Ionicons name="receipt-outline" size={22} color={colors.primaryDark} />
-                  </View>
-                  <Text style={styles.emptyTitle}>Belum ada catatan denda</Text>
-                  <Text style={styles.emptyBody}>
-                    Tagihan denda keterlambatan pada rentang {mode} akan tampil di sini.
-                  </Text>
+            {/* Bar Pencarian + Filter Toggle + Aksi Ekspor */}
+            <View style={styles.toolbarCard}>
+              <View style={styles.searchRow}>
+                <View style={styles.searchInputWrap}>
+                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <TextInput
+                    style={styles.searchInput}
+                    value={fineFilter.searchQuery}
+                    onChangeText={(text) => setFineFilter((prev) => ({ ...prev, searchQuery: text }))}
+                    placeholder="Cari nama praktikan, NIM, atau Order ID..."
+                    placeholderTextColor={colors.textMuted}
+                    accessibilityLabel="Cari nama praktikan atau NIM"
+                  />
+                  {fineFilter.searchQuery ? (
+                    <Pressable
+                      onPress={() => setFineFilter((prev) => ({ ...prev, searchQuery: '' }))}
+                      accessibilityLabel="Hapus pencarian"
+                    >
+                      <Ionicons name="close-circle" size={17} color={colors.textMuted} />
+                    </Pressable>
+                  ) : null}
                 </View>
-              ) : (
-                filteredFines.map((fine, index) => {
-                  const badge = FINE_STATUS[fine.status];
-                  const matchedSession = sessionById.get(fine.sessionId);
-                  const fallbackMeta = resolveMockSessionMeta(fine.sessionId);
-                  const sessionLabel = matchedSession
-                    ? `${matchedSession.practicumName} · Kelas ${matchedSession.className}`
-                    : fallbackMeta.sessionLabel;
-                  const labLabel = (matchedSession?.laboratoryId
-                    ? labNameById.get(matchedSession.laboratoryId)
-                    : undefined) ?? fallbackMeta.laboratoryName;
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setShowFilters((v) => !v)}
+                  style={[styles.filterToggleBtn, showFilters && styles.filterToggleActive]}
+                >
+                  <Ionicons
+                    name="options-outline"
+                    size={17}
+                    color={showFilters ? colors.textOnPrimary : colors.primaryDark}
+                  />
+                  <Text style={[styles.filterToggleText, showFilters && styles.filterToggleTextActive]}>
+                    Filter
+                  </Text>
+                </Pressable>
+              </View>
 
+              {/* Tombol Ekspor CSV & PDF */}
+              <View style={styles.exportRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setExportScope('filtered');
+                    setExportModal({ target: 'fines', format: 'csv' });
+                  }}
+                  style={styles.exportBtnSecondary}
+                >
+                  <Ionicons name="grid-outline" size={16} color={colors.primaryDark} />
+                  <Text style={styles.exportBtnSecondaryText}>Ekspor CSV</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setExportScope('filtered');
+                    setExportModal({ target: 'fines', format: 'pdf' });
+                  }}
+                  style={styles.exportBtnPrimary}
+                >
+                  <Ionicons name="document-text-outline" size={16} color={colors.textOnPrimary} />
+                  <Text style={styles.exportBtnPrimaryText}>Ekspor PDF</Text>
+                </Pressable>
+              </View>
+
+              {showFilters ? (
+                <View style={styles.filterPanel}>
+                  <FilterChipGroup
+                    label="Periode"
+                    options={PERIOD_OPTIONS.map((p) => ({ id: p.key, label: p.label }))}
+                    selectedId={fineFilter.period}
+                    onSelect={(id) =>
+                      setFineFilter((prev) => ({ ...prev, period: id as ReportPeriodKey }))
+                    }
+                  />
+
+                  {fineFilter.period === 'custom' ? (
+                    <View style={styles.dateRangeRow}>
+                      <View style={styles.dateField}>
+                        <Text style={styles.filterGroupLabel}>Dari (YYYY-MM-DD)</Text>
+                        <TextInput
+                          style={styles.dateInput}
+                          value={fineFilter.dateFrom}
+                          onChangeText={(text) => setFineFilter((p) => ({ ...p, dateFrom: text }))}
+                          placeholder="2026-11-01"
+                          placeholderTextColor={colors.textMuted}
+                        />
+                      </View>
+                      <View style={styles.dateField}>
+                        <Text style={styles.filterGroupLabel}>Sampai (YYYY-MM-DD)</Text>
+                        <TextInput
+                          style={styles.dateInput}
+                          value={fineFilter.dateTo}
+                          onChangeText={(text) => setFineFilter((p) => ({ ...p, dateTo: text }))}
+                          placeholder="2026-12-31"
+                          placeholderTextColor={colors.textMuted}
+                        />
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <FilterChipGroup
+                    label="Status Pembayaran"
+                    options={[
+                      { id: 'all', label: 'Semua' },
+                      ...FINE_STATUSES.map((s) => ({ id: s, label: FINE_STATUS_LABELS[s] })),
+                    ]}
+                    selectedId={fineFilter.status}
+                    onSelect={(id) =>
+                      setFineFilter((prev) => ({ ...prev, status: id as 'all' | FineStatus }))
+                    }
+                  />
+
+                  {courseOptions.length > 0 ? (
+                    <FilterChipGroup
+                      label="Mata Praktikum"
+                      options={[{ id: '', label: 'Semua' }, ...courseOptions]}
+                      selectedId={fineFilter.courseId}
+                      onSelect={(id) =>
+                        setFineFilter((prev) => ({ ...prev, courseId: id, sessionId: '' }))
+                      }
+                    />
+                  ) : null}
+
+                  {classOptions.length > 0 ? (
+                    <FilterChipGroup
+                      label="Kelas"
+                      options={[{ id: '', label: 'Semua' }, ...classOptions]}
+                      selectedId={fineFilter.classId}
+                      onSelect={(id) =>
+                        setFineFilter((prev) => ({ ...prev, classId: id, sessionId: '' }))
+                      }
+                    />
+                  ) : null}
+
+                  {sessionOptions.length > 0 ? (
+                    <FilterChipGroup
+                      label="Sesi / Pertemuan"
+                      options={[{ id: '', label: 'Semua' }, ...sessionOptions]}
+                      selectedId={fineFilter.sessionId}
+                      onSelect={(id) => setFineFilter((prev) => ({ ...prev, sessionId: id }))}
+                    />
+                  ) : null}
+
+                  <FilterChipGroup
+                    label="Urutkan"
+                    options={SORT_OPTIONS.map((s) => ({ id: s.key, label: s.label }))}
+                    selectedId={fineFilter.sortBy}
+                    onSelect={(id) =>
+                      setFineFilter((prev) => ({ ...prev, sortBy: id as FineSortKey }))
+                    }
+                  />
+
+                  {hasActiveFineFilter ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() => setFineFilter(DEFAULT_FINE_FILTER)}
+                      style={styles.resetBtn}
+                    >
+                      <Ionicons name="refresh-outline" size={15} color={colors.danger} />
+                      <Text style={styles.resetBtnText}>Reset Semua Filter</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+
+            {/* Daftar Denda */}
+            {!reporting.loading && filteredFines.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="receipt-outline" size={32} color={colors.primary} />
+                <Text style={styles.emptyTitle}>
+                  {hasActiveFineFilter
+                    ? 'Tidak ada data yang cocok dengan filter'
+                    : 'Belum ada catatan denda'}
+                </Text>
+                <Text style={styles.emptyBody}>
+                  {hasActiveFineFilter
+                    ? 'Ubah kata kunci pencarian atau reset filter untuk melihat semua denda.'
+                    : 'Tagihan denda keterlambatan dari Firestore akan tampil otomatis di sini.'}
+                </Text>
+                {hasActiveFineFilter ? (
+                  <Pressable
+                    onPress={() => setFineFilter(DEFAULT_FINE_FILTER)}
+                    style={styles.emptyActionBtn}
+                  >
+                    <Text style={styles.emptyActionText}>Reset Filter</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : (
+              <View style={styles.flatList}>
+                {filteredFines.map((fine, index) => {
+                  const badge = FINE_STATUS_STYLE[fine.fineStatus];
                   return (
                     <View
                       key={fine.fineId}
                       style={[styles.fineRow, index > 0 && styles.rowBorder]}
                     >
-                      <View style={styles.rowIcon}>
-                        <Ionicons name="receipt-outline" size={18} color={colors.primary} />
-                      </View>
                       <View style={styles.fineCopy}>
                         <Text style={styles.fineName} numberOfLines={1}>
-                          {resolveMockStudentName(fine.uid)}
+                          {fine.studentName}
+                          {fine.studentCode !== '-' ? ` · ${fine.studentCode}` : ''}
                         </Text>
-                        <Text style={styles.fineMeta} numberOfLines={1}>
-                          {sessionLabel}
+                        <Text style={styles.fineMeta} numberOfLines={2}>
+                          {fine.courseName} · Kelas {fine.className} · {fine.sessionLabel}
                         </Text>
-                        <Text style={styles.fineLab} numberOfLines={1}>
-                          {labLabel} · {formatDateLong(fine.createdAt)}
+                        <Text style={styles.fineLab} numberOfLines={2}>
+                          {fine.reason} · {formatDateLong(fine.createdAt)}
                         </Text>
+                        {fine.orderId ? (
+                          <Text style={styles.fineOrder} numberOfLines={1}>
+                            Order: {fine.orderId}
+                            {fine.paidAt ? ` · Bayar ${formatDateTime(fine.paidAt)}` : ''}
+                          </Text>
+                        ) : null}
                       </View>
                       <View style={styles.fineRight}>
                         <Text style={styles.fineAmount}>{formatRupiah(fine.amount)}</Text>
@@ -312,52 +801,327 @@ export default function AslabHistoryScreen() {
                       </View>
                     </View>
                   );
-                })
-              )
-            ) : closedSessions.length === 0 ? (
-              <View style={styles.emptyCardBody}>
-                <View style={styles.emptyIconCircle}>
-                  <Ionicons name="time-outline" size={22} color={colors.primaryDark} />
+                })}
+              </View>
+            )}
+          </>
+        ) : null}
+
+        {/* TAB 2: DASHBOARD STATISTIK KEUANGAN */}
+        {activeTab === 'statistik' ? <FinancialCharts stats={filteredStats} /> : null}
+
+        {/* TAB 3: REKAP KEHADIRAN PRAKTIKUM */}
+        {activeTab === 'kehadiran' ? (
+          <>
+            <View style={styles.toolbarCard}>
+              <View style={styles.searchRow}>
+                <View style={styles.searchInputWrap}>
+                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <TextInput
+                    style={styles.searchInput}
+                    value={attendanceFilter.searchQuery}
+                    onChangeText={(text) =>
+                      setAttendanceFilter((prev) => ({ ...prev, searchQuery: text }))
+                    }
+                    placeholder="Cari nama praktikan atau NIM..."
+                    placeholderTextColor={colors.textMuted}
+                  />
                 </View>
-                <Text style={styles.emptyTitle}>Belum ada sesi selesai</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setShowAttendanceFilters((v) => !v)}
+                  style={[styles.filterToggleBtn, showAttendanceFilters && styles.filterToggleActive]}
+                >
+                  <Ionicons
+                    name="options-outline"
+                    size={17}
+                    color={showAttendanceFilters ? colors.textOnPrimary : colors.primaryDark}
+                  />
+                  <Text
+                    style={[
+                      styles.filterToggleText,
+                      showAttendanceFilters && styles.filterToggleTextActive,
+                    ]}
+                  >
+                    Filter
+                  </Text>
+                </Pressable>
+              </View>
+
+              <View style={styles.exportRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setExportModal({ target: 'attendance', format: 'csv' })}
+                  style={styles.exportBtnSecondary}
+                >
+                  <Ionicons name="grid-outline" size={16} color={colors.primaryDark} />
+                  <Text style={styles.exportBtnSecondaryText}>Ekspor CSV</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setExportModal({ target: 'attendance', format: 'pdf' })}
+                  style={styles.exportBtnPrimary}
+                >
+                  <Ionicons name="document-text-outline" size={16} color={colors.textOnPrimary} />
+                  <Text style={styles.exportBtnPrimaryText}>Ekspor PDF</Text>
+                </Pressable>
+              </View>
+
+              {showAttendanceFilters ? (
+                <View style={styles.filterPanel}>
+                  {courseOptions.length > 0 ? (
+                    <FilterChipGroup
+                      label="Mata Praktikum"
+                      options={[{ id: '', label: 'Semua' }, ...courseOptions]}
+                      selectedId={attendanceFilter.courseId}
+                      onSelect={(id) => setAttendanceFilter((p) => ({ ...p, courseId: id }))}
+                    />
+                  ) : null}
+                  {classOptions.length > 0 ? (
+                    <FilterChipGroup
+                      label="Kelas"
+                      options={[{ id: '', label: 'Semua' }, ...classOptions]}
+                      selectedId={attendanceFilter.classId}
+                      onSelect={(id) => setAttendanceFilter((p) => ({ ...p, classId: id }))}
+                    />
+                  ) : null}
+                  <View style={styles.dateRangeRow}>
+                    <View style={styles.dateField}>
+                      <Text style={styles.filterGroupLabel}>Dari (YYYY-MM-DD)</Text>
+                      <TextInput
+                        style={styles.dateInput}
+                        value={attendanceFilter.dateFrom}
+                        onChangeText={(text) => setAttendanceFilter((p) => ({ ...p, dateFrom: text }))}
+                        placeholder="2026-11-01"
+                        placeholderTextColor={colors.textMuted}
+                      />
+                    </View>
+                    <View style={styles.dateField}>
+                      <Text style={styles.filterGroupLabel}>Sampai (YYYY-MM-DD)</Text>
+                      <TextInput
+                        style={styles.dateInput}
+                        value={attendanceFilter.dateTo}
+                        onChangeText={(text) => setAttendanceFilter((p) => ({ ...p, dateTo: text }))}
+                        placeholder="2026-12-31"
+                        placeholderTextColor={colors.textMuted}
+                      />
+                    </View>
+                  </View>
+                  {hasActiveAttendanceFilter ? (
+                    <Pressable
+                      onPress={() => setAttendanceFilter(DEFAULT_ATTENDANCE_RECAP_FILTER)}
+                      style={styles.resetBtn}
+                    >
+                      <Ionicons name="refresh-outline" size={15} color={colors.danger} />
+                      <Text style={styles.resetBtnText}>Reset Filter Kehadiran</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+
+            <Text style={styles.srsNote}>
+              Aturan SRS: Izin dicatat terpisah (tidak dihitung Hadir). Tidak Hadir dihitung pada sesi berstatus ditutup.
+            </Text>
+
+            {attendanceRows.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="people-outline" size={32} color={colors.primary} />
+                <Text style={styles.emptyTitle}>Belum ada data rekap kehadiran</Text>
                 <Text style={styles.emptyBody}>
-                  Aktivitas sesi praktikum yang telah ditutup pada rentang {mode} akan muncul di sini.
+                  Data enrollment dan presensi Firestore pada filter terpilih akan muncul di sini.
                 </Text>
               </View>
             ) : (
-              closedSessions.map((session, index) => {
-                const course = getCourseById(session.courseId);
-                const labLabel = session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined;
-                return (
-                  <View key={session.id} style={[styles.sessionRow, index > 0 && styles.rowBorder]}>
-                    <View style={styles.rowIcon}>
-                      <Ionicons name="book-outline" size={18} color={colors.primary} />
-                    </View>
+              <View style={styles.flatList}>
+                {attendanceRows.map((row, index) => (
+                  <View
+                    key={row.key}
+                    style={[styles.attendanceRow, index > 0 && styles.rowBorder]}
+                  >
                     <View style={styles.fineCopy}>
-                      <Text style={styles.sessionMetaTop} numberOfLines={1}>
-                        {course ? `Semester ${course.semester} · ` : ''}Pertemuan {getMeetingNumber(session, sessions)}
-                        {labLabel ? ` · ${labLabel}` : ''}
-                      </Text>
                       <Text style={styles.fineName} numberOfLines={1}>
-                        {session.practicumName} · Kelas {session.className}
+                        {row.studentName}
+                        {row.studentCode !== '-' ? ` · ${row.studentCode}` : ''}
                       </Text>
-                      <Text style={styles.fineLab} numberOfLines={1}>
-                        {formatDateLong(session.startsAt)} · {formatTimeRange(session.startsAt, session.endsAt)}
+                      <Text style={styles.fineMeta} numberOfLines={1}>
+                        {row.courseName} · Kelas {row.className}
+                      </Text>
+                      <Text style={styles.fineLab}>
+                        Sesi: {row.totalSessions} · Hadir: {row.hadirCount} · Izin: {row.izinCount} · Tidak Hadir: {row.tidakHadirCount}
                       </Text>
                     </View>
-                    <View style={styles.closedBadge}>
-                      <Text style={styles.closedBadgeText}>Selesai</Text>
+                    <View style={styles.percentPill}>
+                      <Text style={styles.percentText}>{row.attendancePercent}%</Text>
                     </View>
                   </View>
-                );
-              })
+                ))}
+              </View>
             )}
-          </View>
-        </View>
+          </>
+        ) : null}
+
+        {/* TAB 4: AUDIT LOG & AKTIVITAS SESI */}
+        {activeTab === 'audit' ? (
+          <>
+            <Text style={styles.sectionHeading}>Audit Log Denda &amp; Pembayaran ({reporting.auditLogs.length})</Text>
+            {reporting.auditLogs.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="shield-checkmark-outline" size={30} color={colors.primary} />
+                <Text style={styles.emptyTitle}>Belum ada catatan audit</Text>
+                <Text style={styles.emptyBody}>
+                  Setiap perubahan status pembayaran, webhook Midtrans, verifikasi, dan pembatalan denda tercatat otomatis oleh backend.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.flatList}>
+                {reporting.auditLogs.slice(0, 50).map((log, index) => (
+                  <AuditLogRow key={log.id} log={log} bordered={index > 0} />
+                ))}
+              </View>
+            )}
+
+            <Text style={styles.sectionHeading}>Aktivitas Sesi Selesai ({closedSessions.length})</Text>
+            {closedSessions.length === 0 ? (
+              <View style={styles.emptyCard}>
+                <Ionicons name="time-outline" size={30} color={colors.primary} />
+                <Text style={styles.emptyTitle}>Belum ada sesi selesai</Text>
+                <Text style={styles.emptyBody}>
+                  Sesi praktikum yang telah ditutup akan tercatat di sini.
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.sessionList}>
+                {closedSessions.slice(0, 20).map((session) => {
+                  const course = getCourseById(session.courseId);
+                  const labLabel = session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined;
+                  return (
+                    <View key={session.id} style={styles.card}>
+                      <View style={styles.cardTop}>
+                        <View style={styles.cardCopy}>
+                          <Text style={styles.cardEyebrow}>
+                            {course ? `Semester ${course.semester} · ` : ''}Pertemuan{' '}
+                            {getMeetingNumber(session, sessions)}
+                            {labLabel ? ` · ${labLabel}` : ''}
+                          </Text>
+                          <Text style={styles.cardTitle}>{session.practicumName}</Text>
+                          <Text style={styles.cardMeta}>Kelas {session.className}</Text>
+                        </View>
+                        <StatusBadge status={session.status} />
+                      </View>
+                      <View style={styles.metaRow}>
+                        <View style={styles.metaItem}>
+                          <Ionicons name="calendar-outline" size={14} color={colors.primary} />
+                          <Text style={styles.metaText}>{formatDateLong(session.startsAt)}</Text>
+                        </View>
+                        <View style={styles.metaItem}>
+                          <Ionicons name="time-outline" size={14} color={colors.primary} />
+                          <Text style={styles.metaText}>
+                            {formatTimeRange(session.startsAt, session.endsAt)}
+                          </Text>
+                        </View>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </>
+        ) : null}
       </ScrollView>
+
+      <ExportConfirmModal
+        visible={Boolean(exportModal)}
+        title={
+          exportModal?.target === 'fines'
+            ? 'Konfirmasi Ekspor Laporan Denda'
+            : 'Konfirmasi Ekspor Rekap Kehadiran'
+        }
+        format={exportModal?.format ?? 'csv'}
+        scopes={exportModal?.target === 'fines' ? fineScopeChoices : undefined}
+        selectedScope={exportModal?.target === 'fines' ? exportScope : undefined}
+        onSelectScope={exportModal?.target === 'fines' ? setExportScope : undefined}
+        filenamePreview={exportFilename}
+        recordCount={
+          exportModal?.target === 'fines'
+            ? selectedFinesForExport.length
+            : attendanceRows.length
+        }
+        busy={exporting}
+        onCancel={() => setExportModal(null)}
+        onConfirm={() => void handleConfirmExport()}
+      />
 
       <BottomNav />
     </SafeAreaView>
+  );
+}
+
+function FilterChipGroup({
+  label,
+  options,
+  selectedId,
+  onSelect,
+}: {
+  label: string;
+  options: { id: string; label: string }[];
+  selectedId: string;
+  onSelect: (id: string) => void;
+}) {
+  return (
+    <View style={styles.filterGroup}>
+      <Text style={styles.filterGroupLabel}>{label}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+        {options.map((opt) => {
+          const active = opt.id === selectedId;
+          return (
+            <Pressable
+              key={opt.id || '__all'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              onPress={() => onSelect(opt.id)}
+              style={[styles.chip, active && styles.chipActive]}
+            >
+              <Text style={[styles.chipText, active && styles.chipTextActive]}>{opt.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+function AuditLogRow({ log, bordered }: { log: AuditLogEntry; bordered: boolean }) {
+  const actionLabel = AUDIT_ACTION_LABELS[log.action] ?? log.action;
+  const paymentDiff =
+    log.paymentStatusBefore || log.paymentStatusAfter
+      ? `Payment: ${log.paymentStatusBefore ?? '-'} → ${log.paymentStatusAfter ?? '-'}`
+      : null;
+  const fineDiff =
+    log.fineStatusBefore || log.fineStatusAfter
+      ? `Denda: ${log.fineStatusBefore ?? '-'} → ${log.fineStatusAfter ?? '-'}`
+      : null;
+
+  return (
+    <View style={[styles.auditRow, bordered && styles.rowBorder]}>
+      <View style={styles.auditTop}>
+        <Text style={styles.auditAction}>{actionLabel}</Text>
+        <Text style={styles.auditTime}>{formatDateTime(log.createdAt)}</Text>
+      </View>
+      <Text style={styles.auditMeta}>
+        Aktor: {log.actorUid} ({log.actorRole}) · Sumber: {log.source}
+      </Text>
+      {paymentDiff || fineDiff ? (
+        <Text style={styles.auditDiff}>
+          {[paymentDiff, fineDiff].filter(Boolean).join(' · ')}
+        </Text>
+      ) : null}
+      <Text style={styles.auditRef} numberOfLines={2}>
+        {log.gatewayOrderId ? `Order: ${log.gatewayOrderId} · ` : ''}
+        {log.fineId ? `Denda: ${log.fineId}` : `Target: ${log.targetId}`}
+        {log.reconciliationRequired ? ' · PERLU REKONSILIASI' : ''}
+      </Text>
+    </View>
   );
 }
 
@@ -382,94 +1146,84 @@ const styles = StyleSheet.create({
     lineHeight: 33,
     letterSpacing: -0.5,
   },
-  periodPills: {
-    flexDirection: 'row',
-    gap: 5,
-  },
-  periodChip: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: '#FDF2F6',
-    borderWidth: 1,
-    borderColor: '#F5D6E3',
-  },
-  periodChipActive: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
-  },
-  periodChipPressed: { backgroundColor: colors.primarySofter },
-  periodText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
-  },
-  periodTextActive: {
-    color: colors.textOnPrimary,
-    fontFamily: fonts.bold,
-  },
-  overviewSection: { gap: spacing.md },
-  folderTabRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 6,
-    paddingHorizontal: 2,
-  },
-  folderTab: {
-    flex: 1,
-    paddingTop: 11,
-    paddingBottom: 9,
-    paddingHorizontal: spacing.sm,
-    borderRadius: 16,
-    backgroundColor: '#F8EFF3',
-    alignItems: 'center',
-    gap: 6,
-  },
-  folderTabActive: {
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: '#F6D5E2',
-    shadowColor: colors.primaryDark,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 2,
-  },
-  folderTabPressed: { backgroundColor: colors.primarySofter },
-  folderTabLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  folderTabText: { color: colors.inkSoft, fontFamily: fonts.semiBold, fontSize: 12.5 },
-  folderTabTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
-  folderCountPill: {
-    minWidth: 20,
-    height: 19,
-    paddingHorizontal: 6,
-    borderRadius: radius.pill,
-    backgroundColor: 'rgba(43, 18, 32, 0.07)',
+  topBarCopy: { gap: 1 },
+  eyebrow: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 12 },
+  headerTitle: { color: colors.text, fontFamily: fonts.heading, fontSize: 22 },
+  refreshBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  folderCountPillActive: { backgroundColor: colors.primarySofter },
-  folderCountText: {
-    color: colors.inkSoft,
-    fontFamily: fonts.bold,
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
+  tabBarWrap: {
+    flexGrow: 0,
+    backgroundColor: colors.surface,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  folderCountTextActive: { color: colors.primaryDark },
-  folderIndicator: {
-    width: 24,
-    height: 3,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primary,
+  tabStrip: {
+    paddingHorizontal: spacing.lg,
+    gap: spacing.md,
   },
-  subFilterStrip: { gap: spacing.xs, paddingVertical: 2 },
-  subFilterPill: {
-    minHeight: 34,
-    paddingHorizontal: 13,
-    borderRadius: radius.pill,
-    backgroundColor: '#FDF2F6',
+  tabItem: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 10,
+    paddingHorizontal: 4,
+    borderBottomWidth: 2.5,
+    borderBottomColor: 'transparent',
+  },
+  tabItemActive: { borderBottomColor: colors.primary },
+  tabText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 13 },
+  tabTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+  content: {
+    width: '100%',
+    maxWidth: 780,
+    alignSelf: 'center',
+    padding: spacing.lg,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.md,
+  },
+  feedbackBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
     borderWidth: 1,
-    borderColor: '#F5D6E3',
+  },
+  feedbackSuccess: { borderColor: colors.success, backgroundColor: colors.successBg },
+  feedbackError: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
+  feedbackText: { flex: 1, color: colors.text, fontFamily: fonts.semiBold, fontSize: 13 },
+  errorBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerBg,
+  },
+  errorText: { flex: 1, color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13 },
+  retryLink: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8 },
+  retryLinkText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 13 },
+  loadingCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  loadingText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 13 },
+  summaryPanel: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -484,31 +1238,20 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#F6D5E2',
-    overflow: 'hidden',
-    shadowColor: colors.primaryDark,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.08,
-    shadowRadius: 14,
-    elevation: 2,
+    borderColor: colors.borderStrong,
+    ...shadows.card,
   },
-  groupedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 11,
-    backgroundColor: '#FDF0F5',
-    borderBottomWidth: 1,
-    borderBottomColor: '#F6DCE7',
+  summaryCell: { flex: 1.6, gap: 2 },
+  summaryRightCell: { flex: 0.7, alignItems: 'flex-end', gap: 2 },
+  summaryDivider: {
+    width: 1,
+    height: 46,
+    backgroundColor: colors.border,
+    marginHorizontal: spacing.md,
   },
-  groupedHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  groupedHeaderTitle: {
-    color: colors.primaryDark,
+  summaryLabel: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  summaryValue: {
+    color: colors.primary,
     fontFamily: fonts.heading,
     fontSize: 14,
     fontVariant: ['tabular-nums'],
@@ -528,15 +1271,135 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
-  fineRow: {
+  summarySub: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12 },
+  toolbarCard: {
+    gap: spacing.sm,
+    padding: spacing.md,
+    borderRadius: radius.lg,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    ...shadows.card,
+  },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  searchInputWrap: {
+    flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 14,
+    gap: spacing.xs,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.backgroundAlt,
+  },
+  searchInput: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    paddingVertical: 8,
+  },
+  filterToggleBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.primarySoft,
+    backgroundColor: colors.primarySofter,
+  },
+  filterToggleActive: { backgroundColor: colors.primary, borderColor: colors.primary },
+  filterToggleText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  filterToggleTextActive: { color: colors.textOnPrimary },
+  exportRow: { flexDirection: 'row', gap: spacing.sm },
+  exportBtnSecondary: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.primarySoft,
+    backgroundColor: colors.primarySofter,
+  },
+  exportBtnSecondaryText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  exportBtnPrimary: {
+    flex: 1,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  exportBtnPrimaryText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
+  filterPanel: {
+    gap: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
+  },
+  filterGroup: { gap: 4 },
+  filterGroupLabel: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 12 },
+  chipRow: { gap: spacing.xs, paddingVertical: 2 },
+  chip: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceMuted,
+  },
+  chipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
+  chipText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  chipTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+  dateRangeRow: { flexDirection: 'row', gap: spacing.sm },
+  dateField: { flex: 1, gap: 4 },
+  dateInput: {
+    minHeight: 40,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.sm,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.backgroundAlt,
+    color: colors.text,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+  },
+  resetBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: spacing.sm,
+  },
+  resetBtnText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 13 },
+  srsNote: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  flatList: {
+    borderRadius: radius.md,
     backgroundColor: colors.surface,
   },
   sessionRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.md,
+    padding: spacing.md,
+  },
+  attendanceRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
@@ -553,20 +1416,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  fineCopy: { flex: 1, gap: 2 },
-  sessionMetaTop: {
-    color: colors.primaryDark,
-    fontFamily: fonts.semiBold,
-    fontSize: 11.5,
-  },
-  fineName: { color: colors.ink, fontFamily: fonts.bold, fontSize: 14 },
-  fineMeta: { color: colors.inkSoft, fontFamily: fonts.semiBold, fontSize: 12 },
-  fineLab: {
-    color: colors.inkSoft,
-    fontFamily: fonts.regular,
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
-  },
+  rowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
+  fineCopy: { flex: 1, minWidth: 0, gap: 2 },
+  fineName: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
+  fineMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  fineLab: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12 },
+  fineOrder: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 11, marginTop: 2 },
   fineRight: { alignItems: 'flex-end', gap: 5 },
   fineAmount: {
     color: colors.ink,
@@ -580,19 +1435,58 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   badgeText: { fontFamily: fonts.bold, fontSize: 11 },
-  closedBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+  percentPill: {
+    minWidth: 58,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
     borderRadius: radius.pill,
-    backgroundColor: '#FAF2F6',
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
   },
-  closedBadgeText: {
+  percentText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
-    fontSize: 11,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
   },
-  emptyCardBody: {
+  sectionHeading: {
+    color: colors.primaryDeep,
+    fontFamily: fonts.heading,
+    fontSize: 16,
+    marginTop: spacing.xs,
+  },
+  auditRow: { padding: spacing.md, gap: 3 },
+  auditTop: {
+    flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  auditAction: { color: colors.primaryDeep, fontFamily: fonts.bold, fontSize: 13, flex: 1 },
+  auditTime: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11 },
+  auditMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+  auditDiff: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 12 },
+  auditRef: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11 },
+  sessionList: { gap: spacing.sm },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: radius.md,
+    padding: spacing.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    gap: spacing.sm,
+    ...shadows.card,
+  },
+  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
+  cardCopy: { flex: 1, gap: 2 },
+  cardEyebrow: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 12 },
+  cardTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
+  cardMeta: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
+  metaItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+  metaText: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12 },
+  emptyCard: {
+    padding: spacing.xl,
     gap: spacing.xs,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.xxl,
@@ -606,12 +1500,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 4,
   },
-  emptyTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 15, textAlign: 'center' },
+  emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15, textAlign: 'center' },
   emptyBody: {
     color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
+    lineHeight: 19,
   },
+  emptyActionBtn: {
+    minHeight: 40,
+    justifyContent: 'center',
+    marginTop: spacing.xs,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  emptyActionText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
 });

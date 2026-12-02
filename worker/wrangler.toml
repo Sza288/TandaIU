@@ -1,0 +1,38 @@
+name = "tandaiu-payment-worker"
+main = "src/index.ts"
+compatibility_date = "2026-04-01"
+
+# Default environment: Firebase Spark Production + Midtrans Sandbox + FCM HTTP v1
+# JANGAN menaruh secret di file ini. Isi secret lewat `wrangler secret put`:
+# - MIDTRANS_SERVER_KEY
+# - MIDTRANS_SIGNATURE_SECRET_KEY
+# - FIREBASE_CLIENT_EMAIL
+# - FIREBASE_PRIVATE_KEY
+# - INTERNAL_CRON_SECRET (opsional untuk retry outbox notifikasi)
+[vars]
+FIREBASE_PROJECT_ID = "presensi-praktikum-80d68"
+FIREBASE_EMULATOR_MODE = "false"
+MIDTRANS_IS_PRODUCTION = "false"
+FCM_MODE = "fcm_v1"
+ALLOWED_ORIGINS = "http://localhost:8081,http://127.0.0.1:8081,https://presensi-praktikum-80d68.web.app,https://presensi-praktikum-80d68.firebaseapp.com"
+# K-02 (SRS): Nominal denda keterlambatan resmi ditetapkan Rp5.000 per kejadian (integer IDR).
+LATE_FINE_AMOUNT_IDR = "5000"
+
+# Opsional (gratis hingga 5 Cron Triggers di Cloudflare Workers Free):
+# Aktifkan jika ingin retry otomatis untuk outbox notifikasi pembayaran yang gagal.
+# [triggers]
+# crons = ["*/5 * * * *"]
+
+# Local Development Environment: Firebase Emulator (demo-tandaiu-rules) + Midtrans Sandbox
+[env.emulator]
+name = "tandaiu-payment-worker-emulator"
+
+[env.emulator.vars]
+FIREBASE_PROJECT_ID = "demo-tandaiu-rules"
+FIREBASE_EMULATOR_MODE = "true"
+FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099"
+FIREBASE_EMULATOR_API_KEY = "demo-api-key"
+MIDTRANS_IS_PRODUCTION = "false"
+FCM_MODE = "mock"
+ALLOWED_ORIGINS = "http://localhost:8081,http://localhost:8082,http://localhost:8083,http://127.0.0.1:8081,http://127.0.0.1:8082,http://127.0.0.1:8083"
