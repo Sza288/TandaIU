@@ -182,7 +182,7 @@ export default function FineDetailScreen() {
         title="Rincian Tagihan"
         eyebrow="Peran Praktikan"
         onBack={handleBack}
-        fallbackHref="/praktikan/fines"
+        fallbackHref={'/praktikan/fines' as Href}
       />
 
       {loading ? (

@@ -65,6 +65,13 @@ describe('protected route access decisions', () => {
     ).toBe(deepLink);
   });
 
+  it('preserves a QR check-in token through login', () => {
+    const deepLink = `/praktikan/qr-checkin?sessionId=session-42&token=${'A'.repeat(43)}`;
+    expect(getAuthNavigationTarget({ status: 'unauthenticated' }, '/praktikan/qr-checkin', deepLink))
+      .toBe(`/auth/login?returnTo=${encodeURIComponent(deepLink)}`);
+    expect(getAuthNavigationTarget(praktikanSession, '/auth/login', deepLink)).toBe(deepLink);
+  });
+
   it('uses the role dashboard for ordinary login and rejects unsafe continuation routes', () => {
     expect(getAuthNavigationTarget(praktikanSession, '/auth/login')).toBe('/praktikan');
     expect(

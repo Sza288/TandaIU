@@ -1,8 +1,7 @@
-
 import { Ionicons } from '@expo/vector-icons';
 import { Link, router, useLocalSearchParams, type ExternalPathString } from 'expo-router';
-import QRCode from 'react-native-qrcode-svg';
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ScrollViewInstance } from 'react-native';
 import {
   ActivityIndicator,
   Alert,
@@ -14,7 +13,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import type { ScrollViewInstance } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AttendanceDetailModal from '../../components/AttendanceDetailModal';
@@ -30,26 +29,28 @@ import {
   attendanceServiceMode,
   cancelAttendance,
   checkIn,
+  issueAttendanceQr,
   type AttendanceRecord,
 } from '../../services/attendanceService';
+import type { EnrollmentRecord } from '../../services/enrollmentService';
+import { closeSession, openSession } from '../../services/sessionControlService';
+import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import type { MutationResult } from '../../types';
+import { getCourseById } from '../../utils/academic';
+import { createAttendanceLink } from '../../utils/attendanceLink';
+import { createAttendanceQrLink } from '../../utils/attendanceQr';
+import { formatDateLong, formatTime } from '../../utils/format';
+import { acquireDeviceLocation } from '../../utils/location';
+import { getEffectiveSessionStatus, getLabLabel, getMeetingNumber } from '../../utils/session';
 import {
   getLinkedFinesForRecord,
   resolveStoredLateMinutes,
   type AttendanceMonitorFilter,
 } from '../assistant/lateAttendance.utils';
-import { FINE_STATUS_LABELS, type Fine } from '../payment/payment.types';
-import { formatRupiah } from '../payment/payment.utils';
-import { closeSession, openSession } from '../../services/sessionControlService';
-import type { EnrollmentRecord } from '../../services/enrollmentService';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import { manageHref } from '../crud/crud.utils';
-import { formatDateLong, formatTime } from '../../utils/format';
-import { getEffectiveSessionStatus, getLabLabel, getMeetingNumber } from '../../utils/session';
-import { getCourseById } from '../../utils/academic';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
-import type { MutationResult } from '../../types';
-import { acquireDeviceLocation } from '../../utils/location';
-import { createAttendanceLink } from '../../utils/attendanceLink';
+import { FINE_STATUS_LABELS, type Fine } from '../payment/payment.types';
+import { formatRupiah } from '../payment/payment.utils';
 
 type PendingSessionAction = 'open' | 'close' | 'checkin';
 
@@ -114,6 +115,11 @@ export default function SessionDetailScreen() {
   const sessionResult = useSessions();
   const session = sessionResult.data.find((item) => item.id === sessionId);
   const attendanceLink = session ? createAttendanceLink(session.id) : '';
+  const [attendanceQr, setAttendanceQr] = useState<{ payload: string; expiresAt: string } | null>(null);
+  const [issuingQr, setIssuingQr] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const issuedQrSession = useRef<string | null>(null);
+  const qrToken = attendanceQr && session ? createAttendanceQrLink(session.id, attendanceQr.payload) : '';
   const sessionCourse = session ? getCourseById(session.courseId) : undefined;
   const isAssistant = activeRole === 'asisten';
   const praktikanEnrollmentResult = useEnrollments(
@@ -257,6 +263,24 @@ export default function SessionDetailScreen() {
   );
   const effectiveStatus = session ? getEffectiveSessionStatus(session, currentTime) : 'terjadwal';
   const autoClosedSessionsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (!isAssistant || !session || session.status !== 'dibuka') {
+      // Bersihkan QR saat sesi ditutup agar token lama tidak tampil kembali.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setAttendanceQr(null);
+      issuedQrSession.current = null;
+      return;
+    }
+    if (issuedQrSession.current === session.id) return;
+    issuedQrSession.current = session.id;
+    setIssuingQr(true);
+    void issueAttendanceQr(session.id).then((result) => {
+      if (!result.ok) { setQrError(result.reason); issuedQrSession.current = null; return; }
+      setAttendanceQr({ payload: result.qrPayload, expiresAt: result.expiresAt });
+      setQrError(null);
+    }).finally(() => setIssuingQr(false));
+  }, [isAssistant, session]);
 
   useEffect(() => {
     if (!isAssistant || !session || session.status !== 'dibuka' || !attendanceWindowElapsed) return;
@@ -793,7 +817,8 @@ export default function SessionDetailScreen() {
                 <View style={styles.shareBlock}>
                   {effectiveStatus === 'dibuka' ? (
                     <>
-                      <Text style={styles.shareLabel}>Link presensi praktikan</Text>
+                      <Text style={styles.shareLabel}>LINK PRESENSI MANUAL</Text>
+                      <Text style={styles.qrCaption}>Link ini aman dibagikan. Praktikan memilih sesi dan mengonfirmasi presensi secara manual.</Text>
                       <Link
                         href={attendanceLink as ExternalPathString}
                         style={styles.shareLink}
@@ -811,31 +836,46 @@ export default function SessionDetailScreen() {
                         <Text style={styles.shareButtonText}>Bagikan Link</Text>
                       </Pressable>
                       <View style={styles.qrPanel}>
-                        <Text style={styles.shareLabel}>QR LINK PRESENSI</Text>
+                        <Text style={styles.shareLabel}>QR PRESENSI OTOMATIS</Text>
+                        <Text style={styles.qrCaption}>Memindai QR akan memvalidasi sesi dan lokasi, lalu mencatat kehadiran otomatis.</Text>
                         <Text style={styles.qrSessionInfo}>
                           {session.practicumName} · Kelas {session.className}
                         </Text>
-                        {attendanceLink ? (
+                        {issuingQr ? <ActivityIndicator color={colors.primary} /> : null}
+                        {qrToken ? (
                           <View style={styles.qrContainer}>
                             <QrRenderBoundary
                               key={session.id}
                               fallback={(
                                 <Text accessibilityLiveRegion="polite" style={styles.qrError}>
-                                  QR tidak dapat ditampilkan. Bagikan tautan HTTPS di atas.
+                                  QR tidak dapat ditampilkan. Perbarui QR atau bagikan link manual.
                                 </Text>
                               )}
                             >
-                              <QRCode value={attendanceLink} size={200} />
+                              <QRCode value={qrToken} size={200} />
                             </QrRenderBoundary>
                             <Text style={styles.qrCaption}>
-                              Pindai untuk membuka halaman presensi sesi ini.
+                              Berlaku sampai {new Date(attendanceQr!.expiresAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB.
                             </Text>
                           </View>
                         ) : (
-                          <Text accessibilityLiveRegion="polite" style={styles.qrError}>
-                            Link HTTPS tidak dapat dibuat. Periksa konfigurasi Firebase Hosting.
-                          </Text>
+                          <Text accessibilityLiveRegion="polite" style={styles.qrError}>{qrError ?? 'QR sedang disiapkan.'}</Text>
                         )}
+                        <Pressable
+                          accessibilityRole="button"
+                          disabled={issuingQr}
+                          onPress={() => {
+                            if (!session || issuingQr) return;
+                            setIssuingQr(true); setQrError(null);
+                            void issueAttendanceQr(session.id).then((result) => {
+                              if (result.ok) setAttendanceQr({ payload: result.qrPayload, expiresAt: result.expiresAt });
+                              else setQrError(result.reason);
+                            }).finally(() => setIssuingQr(false));
+                          }}
+                          style={styles.shareButton}
+                        >
+                          <Text style={styles.shareButtonText}>{issuingQr ? 'Memperbarui...' : 'Perbarui QR'}</Text>
+                        </Pressable>
                       </View>
                     </>
                   ) : (

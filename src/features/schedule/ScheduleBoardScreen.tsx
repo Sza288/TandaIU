@@ -1,3 +1,4 @@
+
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -45,43 +46,81 @@ const DAY_FILTERS: { day: DayKey | null; label: string }[] = [
 
 export default function ScheduleBoardScreen() {
   const [selectedDay, setSelectedDay] = useState<DayKey | null>(null);
+
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      router.replace('/praktikan');
+    }
+  };
+
   const authSession = useAuthSession();
-  const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
+  const profile =
+    authSession?.status === 'authenticated'
+      ? authSession.profile
+      : null;
+
   const role = profile?.role ?? null;
-  const praktikanId = role === 'praktikan' ? profile?.uid ?? null : null;
+  const praktikanId =
+    role === 'praktikan' ? profile?.uid ?? null : null;
 
   const enrollmentResult = useEnrollments(
     praktikanId ? { praktikanId } : undefined,
   );
+
   const enrolledClassIds = useMemo(
-    () => [...new Set(enrollmentResult.data.map((item) => item.classId))].sort(),
+    () =>
+      [...new Set(
+        enrollmentResult.data.map((item) => item.classId),
+      )].sort(),
     [enrollmentResult.data],
   );
+
   const scheduleResult = useSchedules(
-    role === 'praktikan' ? { classIds: enrolledClassIds } : undefined,
+    role === 'praktikan'
+      ? { classIds: enrolledClassIds }
+      : undefined,
   );
-  const classResult = useClasses({ classIds: enrolledClassIds });
+
+  const classResult = useClasses({
+    classIds: enrolledClassIds,
+  });
+
   const laboratoryResult = useLaboratories();
 
   const classById = useMemo(
-    () => new Map(classResult.data.map((item) => [item.id, item])),
+    () =>
+      new Map(
+        classResult.data.map((item) => [item.id, item]),
+      ),
     [classResult.data],
   );
+
   const laboratoryById = useMemo(
-    () => new Map(laboratoryResult.data.map((item) => [item.id, item])),
+    () =>
+      new Map(
+        laboratoryResult.data.map((item) => [item.id, item]),
+      ),
     [laboratoryResult.data],
   );
 
   const allGroups = useMemo(() => {
     const byDay = new Map<DayKey, ScheduleDoc[]>();
+
     for (const schedule of scheduleResult.data) {
       if (!classById.has(schedule.classId)) continue;
+
       const day = schedule.dayOfWeek as DayKey;
+
       if (!WEEKDAYS.includes(day)) continue;
+
       const current = byDay.get(day) ?? [];
+
       current.push(schedule);
       byDay.set(day, current);
     }
+
     return WEEKDAYS
       .filter((day) => (byDay.get(day)?.length ?? 0) > 0)
       .map((day) => ({
@@ -93,28 +132,38 @@ export default function ScheduleBoardScreen() {
   }, [classById, scheduleResult.data]);
 
   const groups = useMemo(
-    () => (selectedDay === null
-      ? allGroups
-      : allGroups.filter((group) => group.day === selectedDay)),
+    () =>
+      selectedDay === null
+        ? allGroups
+        : allGroups.filter(
+            (group) => group.day === selectedDay,
+          ),
     [allGroups, selectedDay],
   );
 
-  const totalVisibleSchedules = useMemo(
-    () => groups.reduce((sum, group) => sum + group.schedules.length, 0),
-    [groups],
-  );
+  const loading =
+    classResult.loading ||
+    scheduleResult.loading ||
+    (role === 'praktikan' && enrollmentResult.loading);
 
-  const loading = classResult.loading
-    || scheduleResult.loading
-    || (role === 'praktikan' && enrollmentResult.loading);
-  const error = classResult.error
-    ?? scheduleResult.error
-    ?? (role === 'praktikan' ? enrollmentResult.error : null);
+  const error =
+    classResult.error ??
+    scheduleResult.error ??
+    (role === 'praktikan'
+      ? enrollmentResult.error
+      : null);
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      style={styles.container}
+      edges={['top', 'left', 'right']}
+    >
       <Stack.Screen options={{ headerShown: false }} />
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
         <View style={styles.header}>
           <Pressable
             accessibilityRole="button"
@@ -122,8 +171,13 @@ export default function ScheduleBoardScreen() {
             onPress={handleBack}
             style={styles.headerButton}
           >
-            <Ionicons name="chevron-back" size={25} color={colors.text} />
+            <Ionicons
+              name="chevron-back"
+              size={25}
+              color={colors.text}
+            />
           </Pressable>
+
           <View style={styles.headerCopy}>
             <Text style={styles.eyebrow}>
               {role === 'asprak'
@@ -134,7 +188,10 @@ export default function ScheduleBoardScreen() {
                     ? 'PERAN PRAKTIKAN'
                     : 'JADWAL'}
             </Text>
-            <Text style={styles.title}>Jadwal Mingguan</Text>
+
+            <Text style={styles.title}>
+              Jadwal Mingguan
+            </Text>
           </View>
         </View>
 
@@ -145,6 +202,7 @@ export default function ScheduleBoardScreen() {
         >
           {DAY_FILTERS.map((item) => {
             const selected = selectedDay === item.day;
+
             return (
               <Pressable
                 key={item.label}
@@ -154,10 +212,17 @@ export default function ScheduleBoardScreen() {
                 style={({ pressed }) => [
                   styles.dayPill,
                   selected && styles.dayPillSelected,
-                  pressed && !selected && styles.dayPillPressed,
+                  pressed &&
+                    !selected &&
+                    styles.dayPillPressed,
                 ]}
               >
-                <Text style={[styles.dayPillText, selected && styles.dayPillTextSelected]}>
+                <Text
+                  style={[
+                    styles.dayPillText,
+                    selected && styles.dayPillTextSelected,
+                  ]}
+                >
                   {item.label}
                 </Text>
               </Pressable>
@@ -168,22 +233,42 @@ export default function ScheduleBoardScreen() {
         {loading ? (
           <View style={styles.stateCard}>
             <ActivityIndicator color={colors.primary} />
-            <Text style={styles.stateText}>Memuat jadwal...</Text>
+            <Text style={styles.stateText}>
+              Memuat jadwal...
+            </Text>
           </View>
         ) : error ? (
           <View style={styles.stateCard}>
             <View style={styles.stateIconCircleDanger}>
-              <Ionicons name="cloud-offline-outline" size={22} color={colors.danger} />
+              <Ionicons
+                name="cloud-offline-outline"
+                size={22}
+                color={colors.danger}
+              />
             </View>
-            <Text style={styles.stateTitle}>Jadwal tidak dapat dimuat</Text>
-            <Text style={styles.stateText}>{error}</Text>
+
+            <Text style={styles.stateTitle}>
+              Jadwal tidak dapat dimuat
+            </Text>
+
+            <Text style={styles.stateText}>
+              {error}
+            </Text>
           </View>
         ) : groups.length === 0 ? (
           <View style={styles.stateCard}>
             <View style={styles.stateIconCircle}>
-              <Ionicons name="calendar-clear-outline" size={22} color={colors.primaryDark} />
+              <Ionicons
+                name="calendar-clear-outline"
+                size={22}
+                color={colors.primaryDark}
+              />
             </View>
-            <Text style={styles.stateTitle}>Belum ada jadwal</Text>
+
+            <Text style={styles.stateTitle}>
+              Belum ada jadwal
+            </Text>
+
             <Text style={styles.stateText}>
               {selectedDay !== null
                 ? `Tidak ada jadwal praktikum pada hari ${DAY_LABEL[selectedDay]}.`
@@ -193,27 +278,48 @@ export default function ScheduleBoardScreen() {
         ) : (
           <View style={styles.dayGroups}>
             {groups.map(({ day, schedules }) => (
-              <View key={day} style={styles.groupedCard}>
+              <View
+                key={day}
+                style={styles.groupedCard}
+              >
                 <View style={styles.groupedHeader}>
                   <View style={styles.groupedHeaderLeft}>
-                    <Ionicons name="calendar" size={14} color={colors.primary} />
-                    <Text style={styles.groupedHeaderTitle}>{DAY_LABEL[day]}</Text>
+                    <Ionicons
+                      name="calendar"
+                      size={14}
+                      color={colors.primary}
+                    />
+
+                    <Text style={styles.groupedHeaderTitle}>
+                      {DAY_LABEL[day]}
+                    </Text>
                   </View>
+
                   <View style={styles.headerCountPill}>
-                    <Text style={styles.headerCountText}>{schedules.length}</Text>
+                    <Text style={styles.headerCountText}>
+                      {schedules.length}
+                    </Text>
                   </View>
                 </View>
 
                 {schedules.map((schedule, index) => {
-                  const classDoc = classById.get(schedule.classId);
-                  const laboratoryName = (schedule.laboratoryId
-                    ? laboratoryById.get(schedule.laboratoryId)?.name
-                    : undefined)
-                    ?? schedule.room
-                    ?? 'Laboratorium tidak diketahui';
-                  const courseName = getCourseById(schedule.courseId)?.name
-                    ?? classDoc?.className
-                    ?? 'Praktikum';
+                  const classDoc = classById.get(
+                    schedule.classId,
+                  );
+
+                  const laboratoryName =
+                    (schedule.laboratoryId
+                      ? laboratoryById.get(
+                          schedule.laboratoryId,
+                        )?.name
+                      : undefined) ??
+                    schedule.room ??
+                    'Laboratorium tidak diketahui';
+
+                  const courseName =
+                    getCourseById(schedule.courseId)?.name ??
+                    classDoc?.className ??
+                    'Praktikum';
 
                   return (
                     <Pressable
@@ -224,7 +330,8 @@ export default function ScheduleBoardScreen() {
                         router.push({
                           pathname: '/schedule/schedule/[id]',
                           params: { id: schedule.id },
-                        })}
+                        })
+                      }
                       style={({ pressed }) => [
                         styles.scheduleRow,
                         index > 0 && styles.rowBorder,
@@ -232,23 +339,43 @@ export default function ScheduleBoardScreen() {
                       ]}
                     >
                       <View style={styles.timePill}>
-                        <Text style={styles.timeStart}>{schedule.startTime}</Text>
-                        <Text style={styles.timeEnd}>{schedule.endTime}</Text>
+                        <Text style={styles.timeStart}>
+                          {schedule.startTime}
+                        </Text>
+
+                        <Text style={styles.timeEnd}>
+                          {schedule.endTime}
+                        </Text>
                       </View>
 
                       <View style={styles.rowCopy}>
-                        <Text style={styles.rowTitle} numberOfLines={2}>
+                        <Text
+                          style={styles.rowTitle}
+                          numberOfLines={2}
+                        >
                           {courseName}
                         </Text>
-                        <Text style={styles.rowMeta} numberOfLines={1}>
+
+                        <Text
+                          style={styles.rowMeta}
+                          numberOfLines={1}
+                        >
                           {[
-                            classDoc ? `Kelas ${classDoc.className}` : null,
+                            classDoc
+                              ? `Kelas ${classDoc.className}`
+                              : null,
                             laboratoryName,
-                          ].filter(Boolean).join(' · ')}
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </Text>
                       </View>
 
-                      <Ionicons name="chevron-forward" size={16} color="#D88AA8" />
+                      <Ionicons
+                        name="chevron-forward"
+                        size={16}
+                        color="#D88AA8"
+                      />
                     </Pressable>
                   );
                 })}
@@ -257,6 +384,7 @@ export default function ScheduleBoardScreen() {
           </View>
         )}
       </ScrollView>
+
       <BottomNav />
     </SafeAreaView>
   );
@@ -279,24 +407,30 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: spacing.md,
   },
+  headerButton: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySofter,
+  },
+  headerCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  eyebrow: {
+    color: colors.primary,
+    fontFamily: fonts.bold,
+    fontSize: 10,
+    letterSpacing: 0.8,
+  },
   title: {
     color: colors.primary,
     fontFamily: fonts.heading,
     fontSize: 27,
     lineHeight: 33,
     letterSpacing: -0.5,
-  },
-  countBadge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySofter,
-  },
-  countBadgeText: {
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 12,
-    fontVariant: ['tabular-nums'],
   },
   dayStrip: {
     gap: spacing.xs,

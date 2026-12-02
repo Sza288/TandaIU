@@ -1,3 +1,4 @@
+
 import { Ionicons } from '@expo/vector-icons';
 import { Stack } from 'expo-router';
 import { useMemo, useState } from 'react';
@@ -11,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+
 import BottomNav from '../../components/BottomNav';
 import StatusBadge from '../../components/StatusBadge';
 import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
@@ -23,18 +25,22 @@ import { getCourseById } from '../../utils/academic';
 import { formatDateLong, formatDateTime, formatTimeRange } from '../../utils/format';
 import { getMeetingNumber } from '../../utils/session';
 import { useAuthSession } from '../auth/AuthSessionContext';
+
 import {
   FINE_STATUSES,
   FINE_STATUS_LABELS,
   type FineStatus,
 } from '../payment/payment.types';
 import { formatRupiah } from '../payment/payment.utils';
+
 import {
   buildAttendanceRecapCsv,
   buildFinesCsv,
   buildReportFilename,
 } from '../reporting/csvExporter';
-import ExportConfirmModal, { type ExportScopeChoice } from '../reporting/ExportConfirmModal';
+import ExportConfirmModal, {
+  type ExportScopeChoice,
+} from '../reporting/ExportConfirmModal';
 import { saveAndShareExportFile } from '../reporting/fileDownload';
 import FinancialCharts from '../reporting/FinancialCharts';
 import {
@@ -86,12 +92,35 @@ const SORT_OPTIONS: { key: FineSortKey; label: string }[] = [
   { key: 'amount_asc', label: 'Nominal Terendah' },
 ];
 
-const FINE_STATUS_STYLE: Record<FineStatus, { label: string; bg: string; fg: string }> = {
-  unpaid: { label: FINE_STATUS_LABELS.unpaid, bg: colors.warningBg, fg: colors.warning },
-  pending: { label: FINE_STATUS_LABELS.pending, bg: colors.warningBg, fg: colors.warning },
-  paid: { label: FINE_STATUS_LABELS.paid, bg: colors.successBg, fg: colors.success },
-  failed: { label: FINE_STATUS_LABELS.failed, bg: colors.dangerBg, fg: colors.danger },
-  cancelled: { label: FINE_STATUS_LABELS.cancelled, bg: colors.neutralBg, fg: colors.neutral },
+const FINE_STATUS_STYLE: Record<
+  FineStatus,
+  { label: string; bg: string; fg: string }
+> = {
+  unpaid: {
+    label: FINE_STATUS_LABELS.unpaid,
+    bg: colors.warningBg,
+    fg: colors.warning,
+  },
+  pending: {
+    label: FINE_STATUS_LABELS.pending,
+    bg: colors.warningBg,
+    fg: colors.warning,
+  },
+  paid: {
+    label: FINE_STATUS_LABELS.paid,
+    bg: colors.successBg,
+    fg: colors.success,
+  },
+  failed: {
+    label: FINE_STATUS_LABELS.failed,
+    bg: colors.dangerBg,
+    fg: colors.danger,
+  },
+  cancelled: {
+    label: FINE_STATUS_LABELS.cancelled,
+    bg: colors.neutralBg,
+    fg: colors.neutral,
+  },
 };
 
 const AUDIT_ACTION_LABELS: Record<string, string> = {
@@ -107,22 +136,36 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
 export default function AslabHistoryScreen() {
   const auth = useAuthSession();
   const profile = auth?.status === 'authenticated' ? auth.profile : null;
+
   const reporting = useAslabReportingData();
   const { data: sessions } = useSessions();
   const { data: classes } = useClasses();
   const laboratories = useLaboratories();
-  const courseCatalog = useAslabCourseCatalog(profile?.role === 'aslab' ? profile.uid : null);
+
+  const courseCatalog = useAslabCourseCatalog(
+    profile?.role === 'aslab' ? profile.uid : null,
+  );
 
   const [activeTab, setActiveTab] = useState<HistoryTab>('denda');
-  const [fineFilter, setFineFilter] = useState<FineFilterState>(DEFAULT_FINE_FILTER);
+
+  const [fineFilter, setFineFilter] =
+    useState<FineFilterState>(DEFAULT_FINE_FILTER);
+
   const [showFilters, setShowFilters] = useState(false);
-  const [attendanceFilter, setAttendanceFilter] = useState<AttendanceRecapFilterState>(
-    DEFAULT_ATTENDANCE_RECAP_FILTER,
-  );
+
+  const [attendanceFilter, setAttendanceFilter] =
+    useState<AttendanceRecapFilterState>(
+      DEFAULT_ATTENDANCE_RECAP_FILTER,
+    );
+
   const [showAttendanceFilters, setShowAttendanceFilters] = useState(false);
 
-  const [exportModal, setExportModal] = useState<ExportModalState | null>(null);
-  const [exportScope, setExportScope] = useState<ExportScopeOption>('filtered');
+  const [exportModal, setExportModal] =
+    useState<ExportModalState | null>(null);
+
+  const [exportScope, setExportScope] =
+    useState<ExportScopeOption>('filtered');
+
   const [exporting, setExporting] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
 
@@ -130,14 +173,24 @@ export default function AslabHistoryScreen() {
     () => new Map(laboratories.data.map((lab) => [lab.id, lab.name])),
     [laboratories.data],
   );
+
   const courseNameById = useMemo(() => {
     const map = new Map<string, string>();
-    courseCatalog.data.forEach((course) => map.set(course.id, course.name));
+
+    courseCatalog.data.forEach((course) => {
+      map.set(course.id, course.name);
+    });
+
     sessions.forEach((session) => {
-      if (session.courseId && session.practicumName && !map.has(session.courseId)) {
+      if (
+        session.courseId &&
+        session.practicumName &&
+        !map.has(session.courseId)
+      ) {
         map.set(session.courseId, session.practicumName);
       }
     });
+
     return map;
   }, [courseCatalog.data, sessions]);
 
@@ -201,71 +254,96 @@ export default function AslabHistoryScreen() {
     () =>
       sessions
         .filter((session) => session.status === 'ditutup')
-        .sort((a, b) => Date.parse(b.startsAt) - Date.parse(a.startsAt)),
+        .sort(
+          (a, b) =>
+            Date.parse(b.startsAt) - Date.parse(a.startsAt),
+        ),
     [sessions],
   );
 
-  // Pilihan filter unik dari data aktual Firestore
+  // Pilihan filter unik dari data aktual Firestore.
   const classOptions = useMemo(() => {
     const map = new Map<string, string>();
-    classes.forEach((c) => map.set(c.id, `Kelas ${c.className}`));
-    allEnrichedFines.forEach((f) => {
-      if (f.classId && !map.has(f.classId)) map.set(f.classId, `Kelas ${f.className}`);
+
+    classes.forEach((item) => {
+      map.set(item.id, `Kelas ${item.className}`);
     });
-    return [...map.entries()].map(([id, label]) => ({ id, label }));
+
+    allEnrichedFines.forEach((fine) => {
+      if (fine.classId && !map.has(fine.classId)) {
+        map.set(fine.classId, `Kelas ${fine.className}`);
+      }
+    });
+
+    return [...map.entries()].map(([id, label]) => ({
+      id,
+      label,
+    }));
   }, [classes, allEnrichedFines]);
 
   const courseOptions = useMemo(() => {
     const map = new Map<string, string>();
-    courseNameById.forEach((name, id) => map.set(id, name));
-    allEnrichedFines.forEach((f) => {
-      if (f.courseId && !map.has(f.courseId)) map.set(f.courseId, f.courseName);
+
+    courseNameById.forEach((name, id) => {
+      map.set(id, name);
     });
-    return [...map.entries()].map(([id, label]) => ({ id, label }));
+
+    allEnrichedFines.forEach((fine) => {
+      if (fine.courseId && !map.has(fine.courseId)) {
+        map.set(fine.courseId, fine.courseName);
+      }
+    });
+
+    return [...map.entries()].map(([id, label]) => ({
+      id,
+      label,
+    }));
   }, [courseNameById, allEnrichedFines]);
 
   const sessionOptions = useMemo(
     () =>
       sessions
         .filter(
-          (s) =>
-            (!fineFilter.classId || s.classId === fineFilter.classId)
-            && (!fineFilter.courseId || s.courseId === fineFilter.courseId),
+          (session) =>
+            (!fineFilter.classId ||
+              session.classId === fineFilter.classId) &&
+            (!fineFilter.courseId ||
+              session.courseId === fineFilter.courseId),
         )
-        .map((s) => ({
-          id: s.id,
-          label: `${s.practicumName} · Kls ${s.className} (P${getMeetingNumber(s, sessions)})`,
+        .map((session) => ({
+          id: session.id,
+          label: `${session.practicumName} · Kls ${session.className} (P${getMeetingNumber(session, sessions)})`,
         })),
     [sessions, fineFilter.classId, fineFilter.courseId],
   );
 
-  const hasActiveFineFilter =
-    Boolean(
-      fineFilter.searchQuery.trim()
-        || fineFilter.classId
-        || fineFilter.courseId
-        || fineFilter.sessionId
-        || fineFilter.status !== 'all'
-        || fineFilter.period !== 'semua'
-        || fineFilter.dateFrom
-        || fineFilter.dateTo
-        || fineFilter.sortBy !== 'date_desc',
-    );
+  const hasActiveFineFilter = Boolean(
+    fineFilter.searchQuery.trim() ||
+      fineFilter.classId ||
+      fineFilter.courseId ||
+      fineFilter.sessionId ||
+      fineFilter.status !== 'all' ||
+      fineFilter.period !== 'semua' ||
+      fineFilter.dateFrom ||
+      fineFilter.dateTo ||
+      fineFilter.sortBy !== 'date_desc',
+  );
 
-  const hasActiveAttendanceFilter =
-    Boolean(
-      attendanceFilter.searchQuery.trim()
-        || attendanceFilter.classId
-        || attendanceFilter.courseId
-        || attendanceFilter.dateFrom
-        || attendanceFilter.dateTo,
-    );
+  const hasActiveAttendanceFilter = Boolean(
+    attendanceFilter.searchQuery.trim() ||
+      attendanceFilter.classId ||
+      attendanceFilter.courseId ||
+      attendanceFilter.dateFrom ||
+      attendanceFilter.dateTo,
+  );
 
-  // Hitung himpunan data untuk setiap opsi cakupan ekspor denda
+  // Data denda untuk pilihan cakupan ekspor.
   const classOnlyFines = useMemo(
     () =>
       fineFilter.classId
-        ? allEnrichedFines.filter((item) => item.classId === fineFilter.classId)
+        ? allEnrichedFines.filter(
+            (item) => item.classId === fineFilter.classId,
+          )
         : allEnrichedFines,
     [allEnrichedFines, fineFilter.classId],
   );
@@ -278,7 +356,12 @@ export default function AslabHistoryScreen() {
         dateFrom: fineFilter.dateFrom,
         dateTo: fineFilter.dateTo,
       }),
-    [allEnrichedFines, fineFilter.period, fineFilter.dateFrom, fineFilter.dateTo],
+    [
+      allEnrichedFines,
+      fineFilter.period,
+      fineFilter.dateFrom,
+      fineFilter.dateTo,
+    ],
   );
 
   const selectedFinesForExport = useMemo(() => {
@@ -286,13 +369,22 @@ export default function AslabHistoryScreen() {
     if (exportScope === 'by_class') return classOnlyFines;
     if (exportScope === 'by_period') return periodOnlyFines;
     return filteredFines;
-  }, [exportScope, allEnrichedFines, classOnlyFines, periodOnlyFines, filteredFines]);
+  }, [
+    exportScope,
+    allEnrichedFines,
+    classOnlyFines,
+    periodOnlyFines,
+    filteredFines,
+  ]);
 
   const fineScopeChoices: ExportScopeChoice[] = useMemo(() => {
     const classLabel = fineFilter.classId
-      ? classOptions.find((c) => c.id === fineFilter.classId)?.label ?? fineFilter.classId
+      ? classOptions.find((item) => item.id === fineFilter.classId)
+          ?.label ?? fineFilter.classId
       : 'Semua kelas';
+
     const periodLabel = resolvePeriodRange(fineFilter).label;
+
     return [
       {
         key: 'filtered',
@@ -311,7 +403,8 @@ export default function AslabHistoryScreen() {
       {
         key: 'by_class',
         label: `Berdasarkan kelas (${classLabel})`,
-        description: 'Hanya denda pada kelas terpilih tanpa filter status/pencarian.',
+        description:
+          'Hanya denda pada kelas terpilih tanpa filter status/pencarian.',
         count: classOnlyFines.length,
       },
       {
@@ -333,32 +426,71 @@ export default function AslabHistoryScreen() {
 
   const exportContextLabel = useMemo(() => {
     if (!exportModal) return '';
+
     if (exportModal.target === 'attendance') {
       if (attendanceFilter.classId) {
-        return classOptions.find((c) => c.id === attendanceFilter.classId)?.label ?? 'Kelas';
+        return (
+          classOptions.find(
+            (item) => item.id === attendanceFilter.classId,
+          )?.label ?? 'Kelas'
+        );
       }
+
       if (attendanceFilter.courseId) {
-        return courseOptions.find((c) => c.id === attendanceFilter.courseId)?.label ?? 'Praktikum';
+        return (
+          courseOptions.find(
+            (item) => item.id === attendanceFilter.courseId,
+          )?.label ?? 'Praktikum'
+        );
       }
+
       return 'Semua_Kelas';
     }
+
     if (exportScope === 'all') return 'Semua_Praktikum';
+
     if (exportScope === 'by_class' && fineFilter.classId) {
-      return classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Kelas';
+      return (
+        classOptions.find(
+          (item) => item.id === fineFilter.classId,
+        )?.label ?? 'Kelas'
+      );
     }
+
     if (fineFilter.courseId) {
-      return courseOptions.find((c) => c.id === fineFilter.courseId)?.label ?? 'Praktikum';
+      return (
+        courseOptions.find(
+          (item) => item.id === fineFilter.courseId,
+        )?.label ?? 'Praktikum'
+      );
     }
+
     if (fineFilter.classId) {
-      return classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Kelas';
+      return (
+        classOptions.find(
+          (item) => item.id === fineFilter.classId,
+        )?.label ?? 'Kelas'
+      );
     }
+
     return 'Semua_Praktikum';
-  }, [exportModal, exportScope, attendanceFilter, fineFilter, classOptions, courseOptions]);
+  }, [
+    exportModal,
+    exportScope,
+    attendanceFilter,
+    fineFilter,
+    classOptions,
+    courseOptions,
+  ]);
 
   const exportFilename = useMemo(() => {
     if (!exportModal) return '';
+
     return buildReportFilename({
-      prefix: exportModal.target === 'fines' ? 'Laporan_Denda' : 'Rekap_Kehadiran',
+      prefix:
+        exportModal.target === 'fines'
+          ? 'Laporan_Denda'
+          : 'Rekap_Kehadiran',
       contextLabel: exportContextLabel,
       extension: exportModal.format,
     });
@@ -366,13 +498,17 @@ export default function AslabHistoryScreen() {
 
   const handleConfirmExport = async () => {
     if (!exportModal || exporting) return;
+
     setExporting(true);
     setFeedback(null);
+
     try {
       if (exportModal.target === 'fines') {
         const targetRecords = selectedFinesForExport;
+
         if (exportModal.format === 'csv') {
           const csv = buildFinesCsv(targetRecords);
+
           await saveAndShareExportFile({
             filename: exportFilename,
             mimeType: 'text/csv;charset=utf-8',
@@ -381,26 +517,53 @@ export default function AslabHistoryScreen() {
             content: csv,
           });
         } else {
-          const stats = computeFinancialStatistics(targetRecords, reporting.payments);
-          const courseLabel = fineFilter.courseId && exportScope !== 'all'
-            ? courseOptions.find((c) => c.id === fineFilter.courseId)?.label ?? 'Semua Mata Praktikum'
-            : 'Semua Mata Praktikum';
-          const classLabel = fineFilter.classId && (exportScope === 'filtered' || exportScope === 'by_class')
-            ? classOptions.find((c) => c.id === fineFilter.classId)?.label ?? 'Semua Kelas'
-            : 'Semua Kelas';
-          const periodLabel = exportScope === 'all' || exportScope === 'by_class'
-            ? 'Semua Periode'
-            : resolvePeriodRange(fineFilter).label;
-          const scopeDesc = fineScopeChoices.find((s) => s.key === exportScope)?.label ?? 'Sesuai filter';
+          const stats = computeFinancialStatistics(
+            targetRecords,
+            reporting.payments,
+          );
 
-          const pdfBytes = buildFinesReportPdf(targetRecords, stats, {
-            courseLabel,
-            classLabel,
-            periodLabel,
-            scopeDescription: scopeDesc,
-            generatedByName: profile?.name,
-            generatedByRole: profile?.role === 'aslab' ? 'Asisten Laboratorium' : profile?.role,
-          });
+          const courseLabel =
+            fineFilter.courseId && exportScope !== 'all'
+              ? courseOptions.find(
+                  (item) => item.id === fineFilter.courseId,
+                )?.label ?? 'Semua Mata Praktikum'
+              : 'Semua Mata Praktikum';
+
+          const classLabel =
+            fineFilter.classId &&
+            (exportScope === 'filtered' ||
+              exportScope === 'by_class')
+              ? classOptions.find(
+                  (item) => item.id === fineFilter.classId,
+                )?.label ?? 'Semua Kelas'
+              : 'Semua Kelas';
+
+          const periodLabel =
+            exportScope === 'all' || exportScope === 'by_class'
+              ? 'Semua Periode'
+              : resolvePeriodRange(fineFilter).label;
+
+          const scopeDesc =
+            fineScopeChoices.find(
+              (item) => item.key === exportScope,
+            )?.label ?? 'Sesuai filter';
+
+          const pdfBytes = buildFinesReportPdf(
+            targetRecords,
+            stats,
+            {
+              courseLabel,
+              classLabel,
+              periodLabel,
+              scopeDescription: scopeDesc,
+              generatedByName: profile?.name,
+              generatedByRole:
+                profile?.role === 'aslab'
+                  ? 'Asisten Laboratorium'
+                  : profile?.role,
+            },
+          );
+
           await saveAndShareExportFile({
             filename: exportFilename,
             mimeType: 'application/pdf',
@@ -412,6 +575,7 @@ export default function AslabHistoryScreen() {
       } else {
         if (exportModal.format === 'csv') {
           const csv = buildAttendanceRecapCsv(attendanceRows);
+
           await saveAndShareExportFile({
             filename: exportFilename,
             mimeType: 'text/csv;charset=utf-8',
@@ -420,20 +584,35 @@ export default function AslabHistoryScreen() {
             content: csv,
           });
         } else {
-          const pdfBytes = buildAttendanceRecapPdf(attendanceRows, {
-            courseLabel: attendanceFilter.courseId
-              ? courseOptions.find((c) => c.id === attendanceFilter.courseId)?.label ?? 'Semua Mata Praktikum'
-              : 'Semua Mata Praktikum',
-            classLabel: attendanceFilter.classId
-              ? classOptions.find((c) => c.id === attendanceFilter.classId)?.label ?? 'Semua Kelas'
-              : 'Semua Kelas',
-            periodLabel:
-              attendanceFilter.dateFrom || attendanceFilter.dateTo
-                ? `${attendanceFilter.dateFrom || '...'} s.d. ${attendanceFilter.dateTo || '...'}`
-                : 'Semua Periode',
-            generatedByName: profile?.name,
-            generatedByRole: profile?.role === 'aslab' ? 'Asisten Laboratorium' : profile?.role,
-          });
+          const pdfBytes = buildAttendanceRecapPdf(
+            attendanceRows,
+            {
+              courseLabel: attendanceFilter.courseId
+                ? courseOptions.find(
+                    (item) => item.id === attendanceFilter.courseId,
+                  )?.label ?? 'Semua Mata Praktikum'
+                : 'Semua Mata Praktikum',
+
+              classLabel: attendanceFilter.classId
+                ? classOptions.find(
+                    (item) => item.id === attendanceFilter.classId,
+                  )?.label ?? 'Semua Kelas'
+                : 'Semua Kelas',
+
+              periodLabel:
+                attendanceFilter.dateFrom ||
+                attendanceFilter.dateTo
+                  ? `${attendanceFilter.dateFrom || '...'} s.d. ${attendanceFilter.dateTo || '...'}`
+                  : 'Semua Periode',
+
+              generatedByName: profile?.name,
+              generatedByRole:
+                profile?.role === 'aslab'
+                  ? 'Asisten Laboratorium'
+                  : profile?.role,
+            },
+          );
+
           await saveAndShareExportFile({
             filename: exportFilename,
             mimeType: 'application/pdf',
@@ -453,7 +632,10 @@ export default function AslabHistoryScreen() {
       setExportModal(null);
       setFeedback({
         tone: 'error',
-        message: error instanceof Error ? error.message : 'Ekspor file gagal diproses.',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Ekspor file gagal diproses.',
       });
     } finally {
       setExporting(false);
@@ -461,7 +643,10 @@ export default function AslabHistoryScreen() {
   };
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <SafeAreaView
+      style={styles.container}
+      edges={['top', 'left', 'right']}
+    >
       <Stack.Screen options={{ headerShown: false }} />
 
       <View style={styles.topBar}>
@@ -469,13 +654,18 @@ export default function AslabHistoryScreen() {
           <Text style={styles.eyebrow}>Administrasi Aslab</Text>
           <Text style={styles.headerTitle}>Riwayat &amp; Denda</Text>
         </View>
+
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Muat ulang data laporan"
           onPress={reporting.retry}
           style={styles.refreshBtn}
         >
-          <Ionicons name="refresh" size={18} color={colors.primaryDark} />
+          <Ionicons
+            name="refresh"
+            size={18}
+            color={colors.primaryDark}
+          />
         </Pressable>
       </View>
 
@@ -487,65 +677,112 @@ export default function AslabHistoryScreen() {
         contentContainerStyle={styles.tabStrip}
       >
         {([
-          { key: 'denda', label: `Denda (${filteredFines.length})` },
-          { key: 'statistik', label: 'Statistik' },
-          { key: 'kehadiran', label: `Kehadiran (${attendanceRows.length})` },
-          { key: 'audit', label: `Audit (${reporting.auditLogs.length})` },
+          {
+            key: 'denda',
+            label: `Denda (${filteredFines.length})`,
+          },
+          {
+            key: 'statistik',
+            label: 'Statistik',
+          },
+          {
+            key: 'kehadiran',
+            label: `Kehadiran (${attendanceRows.length})`,
+          },
+          {
+            key: 'audit',
+            label: `Audit (${reporting.auditLogs.length})`,
+          },
         ] as const).map((item) => {
           const active = item.key === activeTab;
+
           return (
             <Pressable
+              key={item.key}
               accessibilityRole="tab"
-              accessibilityState={{ selected: activeTab === 'denda' }}
-              onPress={() => setActiveTab('denda')}
-              style={({ pressed }) => [
-                styles.folderTab,
-                activeTab === 'denda' && styles.folderTabActive,
-                pressed && activeTab !== 'denda' && styles.folderTabPressed,
+              accessibilityState={{ selected: active }}
+              onPress={() => setActiveTab(item.key)}
+              style={[
+                styles.tabItem,
+                active && styles.tabItemActive,
               ]}
             >
-              <View style={styles.folderTabLabelRow}>
-                <Text style={[styles.folderTabText, activeTab === 'denda' && styles.folderTabTextActive]}>
-                  Keuangan Denda
-                </Text>
-                <View style={[styles.folderCountPill, activeTab === 'denda' && styles.folderCountPillActive]}>
-                  <Text style={[styles.folderCountText, activeTab === 'denda' && styles.folderCountTextActive]}>
-                    {financial.fines.length}
-                  </Text>
-                </View>
-              </View>
-              {activeTab === 'denda' ? <View style={styles.folderIndicator} /> : null}
+              <Text
+                style={[
+                  styles.tabText,
+                  active && styles.tabTextActive,
+                ]}
+              >
+                {item.label}
+              </Text>
             </Pressable>
           );
         })}
       </ScrollView>
 
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+      >
         {feedback ? (
           <View
             style={[
               styles.feedbackBanner,
-              feedback.tone === 'success' ? styles.feedbackSuccess : styles.feedbackError,
+              feedback.tone === 'success'
+                ? styles.feedbackSuccess
+                : styles.feedbackError,
             ]}
           >
             <Ionicons
-              name={feedback.tone === 'success' ? 'checkmark-circle' : 'alert-circle'}
+              name={
+                feedback.tone === 'success'
+                  ? 'checkmark-circle'
+                  : 'alert-circle'
+              }
               size={18}
-              color={feedback.tone === 'success' ? colors.success : colors.danger}
+              color={
+                feedback.tone === 'success'
+                  ? colors.success
+                  : colors.danger
+              }
             />
-            <Text style={styles.feedbackText}>{feedback.message}</Text>
-            <Pressable onPress={() => setFeedback(null)} accessibilityLabel="Tutup pesan">
-              <Ionicons name="close" size={16} color={colors.textSecondary} />
+
+            <Text style={styles.feedbackText}>
+              {feedback.message}
+            </Text>
+
+            <Pressable
+              onPress={() => setFeedback(null)}
+              accessibilityLabel="Tutup pesan"
+            >
+              <Ionicons
+                name="close"
+                size={16}
+                color={colors.textSecondary}
+              />
             </Pressable>
           </View>
         ) : null}
 
         {reporting.error ? (
           <View style={styles.errorBanner}>
-            <Ionicons name="cloud-offline-outline" size={18} color={colors.danger} />
-            <Text style={styles.errorText}>{reporting.error}</Text>
-            <Pressable onPress={reporting.retry} style={styles.retryLink}>
-              <Text style={styles.retryLinkText}>Coba Lagi</Text>
+            <Ionicons
+              name="cloud-offline-outline"
+              size={18}
+              color={colors.danger}
+            />
+
+            <Text style={styles.errorText}>
+              {reporting.error}
+            </Text>
+
+            <Pressable
+              onPress={reporting.retry}
+              style={styles.retryLink}
+            >
+              <Text style={styles.retryLinkText}>
+                Coba Lagi
+              </Text>
             </Pressable>
           </View>
         ) : null}
@@ -553,91 +790,160 @@ export default function AslabHistoryScreen() {
         {reporting.loading ? (
           <View style={styles.loadingCard}>
             <ActivityIndicator color={colors.primary} />
-            <Text style={styles.loadingText}>Memuat data aktual dari Firestore...</Text>
+            <Text style={styles.loadingText}>
+              Memuat data aktual dari Firestore...
+            </Text>
           </View>
         ) : null}
 
-        {/* TAB 1: KEUANGAN DENDA + FILTER + EKSPOR CSV/PDF */}
+        {/* TAB 1: KEUANGAN DENDA */}
         {activeTab === 'denda' ? (
           <>
             <View style={styles.summaryPanel}>
               <View style={styles.summaryCell}>
-                <Text style={styles.summaryLabel}>Total denda aktif</Text>
-                <Text style={styles.summaryValue}>{formatRupiah(filteredStats.totalFineAmount)}</Text>
+                <Text style={styles.summaryLabel}>
+                  Total denda aktif
+                </Text>
+
+                <Text style={styles.summaryValue}>
+                  {formatRupiah(filteredStats.totalFineAmount)}
+                </Text>
+
                 <Text style={styles.summarySub}>
-                  Lunas {formatRupiah(filteredStats.paidAmount)} ({filteredStats.paidCount}) · Belum{' '}
-                  {filteredStats.unpaidCount + filteredStats.pendingCount + filteredStats.failedCount}
+                  Lunas {formatRupiah(filteredStats.paidAmount)} (
+                  {filteredStats.paidCount}) · Belum{' '}
+                  {filteredStats.unpaidCount +
+                    filteredStats.pendingCount +
+                    filteredStats.failedCount}
                 </Text>
               </View>
+
               <View style={styles.summaryDivider} />
+
               <View style={styles.summaryRightCell}>
                 <Text style={styles.summaryLabel}>Hasil</Text>
-                <Text style={styles.summaryCount}>{filteredFines.length}</Text>
-                <Text style={styles.summarySub}>dari {allEnrichedFines.length}</Text>
+                <Text style={styles.summaryCount}>
+                  {filteredFines.length}
+                </Text>
+                <Text style={styles.summarySub}>
+                  dari {allEnrichedFines.length}
+                </Text>
               </View>
             </View>
 
-            {/* Bar Pencarian + Filter Toggle + Aksi Ekspor */}
+            {/* Pencarian, filter, dan ekspor */}
             <View style={styles.toolbarCard}>
               <View style={styles.searchRow}>
                 <View style={styles.searchInputWrap}>
-                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <Ionicons
+                    name="search-outline"
+                    size={17}
+                    color={colors.textMuted}
+                  />
+
                   <TextInput
                     style={styles.searchInput}
                     value={fineFilter.searchQuery}
-                    onChangeText={(text) => setFineFilter((prev) => ({ ...prev, searchQuery: text }))}
+                    onChangeText={(text) =>
+                      setFineFilter((prev) => ({
+                        ...prev,
+                        searchQuery: text,
+                      }))
+                    }
                     placeholder="Cari nama praktikan, NIM, atau Order ID..."
                     placeholderTextColor={colors.textMuted}
                     accessibilityLabel="Cari nama praktikan atau NIM"
                   />
+
                   {fineFilter.searchQuery ? (
                     <Pressable
-                      onPress={() => setFineFilter((prev) => ({ ...prev, searchQuery: '' }))}
+                      onPress={() =>
+                        setFineFilter((prev) => ({
+                          ...prev,
+                          searchQuery: '',
+                        }))
+                      }
                       accessibilityLabel="Hapus pencarian"
                     >
-                      <Ionicons name="close-circle" size={17} color={colors.textMuted} />
+                      <Ionicons
+                        name="close-circle"
+                        size={17}
+                        color={colors.textMuted}
+                      />
                     </Pressable>
                   ) : null}
                 </View>
+
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setShowFilters((v) => !v)}
-                  style={[styles.filterToggleBtn, showFilters && styles.filterToggleActive]}
+                  onPress={() => setShowFilters((value) => !value)}
+                  style={[
+                    styles.filterToggleBtn,
+                    showFilters && styles.filterToggleActive,
+                  ]}
                 >
                   <Ionicons
                     name="options-outline"
                     size={17}
-                    color={showFilters ? colors.textOnPrimary : colors.primaryDark}
+                    color={
+                      showFilters
+                        ? colors.textOnPrimary
+                        : colors.primaryDark
+                    }
                   />
-                  <Text style={[styles.filterToggleText, showFilters && styles.filterToggleTextActive]}>
+
+                  <Text
+                    style={[
+                      styles.filterToggleText,
+                      showFilters && styles.filterToggleTextActive,
+                    ]}
+                  >
                     Filter
                   </Text>
                 </Pressable>
               </View>
 
-              {/* Tombol Ekspor CSV & PDF */}
               <View style={styles.exportRow}>
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
                     setExportScope('filtered');
-                    setExportModal({ target: 'fines', format: 'csv' });
+                    setExportModal({
+                      target: 'fines',
+                      format: 'csv',
+                    });
                   }}
                   style={styles.exportBtnSecondary}
                 >
-                  <Ionicons name="grid-outline" size={16} color={colors.primaryDark} />
-                  <Text style={styles.exportBtnSecondaryText}>Ekspor CSV</Text>
+                  <Ionicons
+                    name="grid-outline"
+                    size={16}
+                    color={colors.primaryDark}
+                  />
+                  <Text style={styles.exportBtnSecondaryText}>
+                    Ekspor CSV
+                  </Text>
                 </Pressable>
+
                 <Pressable
                   accessibilityRole="button"
                   onPress={() => {
                     setExportScope('filtered');
-                    setExportModal({ target: 'fines', format: 'pdf' });
+                    setExportModal({
+                      target: 'fines',
+                      format: 'pdf',
+                    });
                   }}
                   style={styles.exportBtnPrimary}
                 >
-                  <Ionicons name="document-text-outline" size={16} color={colors.textOnPrimary} />
-                  <Text style={styles.exportBtnPrimaryText}>Ekspor PDF</Text>
+                  <Ionicons
+                    name="document-text-outline"
+                    size={16}
+                    color={colors.textOnPrimary}
+                  />
+                  <Text style={styles.exportBtnPrimaryText}>
+                    Ekspor PDF
+                  </Text>
                 </Pressable>
               </View>
 
@@ -645,31 +951,54 @@ export default function AslabHistoryScreen() {
                 <View style={styles.filterPanel}>
                   <FilterChipGroup
                     label="Periode"
-                    options={PERIOD_OPTIONS.map((p) => ({ id: p.key, label: p.label }))}
+                    options={PERIOD_OPTIONS.map((item) => ({
+                      id: item.key,
+                      label: item.label,
+                    }))}
                     selectedId={fineFilter.period}
                     onSelect={(id) =>
-                      setFineFilter((prev) => ({ ...prev, period: id as ReportPeriodKey }))
+                      setFineFilter((prev) => ({
+                        ...prev,
+                        period: id as ReportPeriodKey,
+                      }))
                     }
                   />
 
                   {fineFilter.period === 'custom' ? (
                     <View style={styles.dateRangeRow}>
                       <View style={styles.dateField}>
-                        <Text style={styles.filterGroupLabel}>Dari (YYYY-MM-DD)</Text>
+                        <Text style={styles.filterGroupLabel}>
+                          Dari (YYYY-MM-DD)
+                        </Text>
+
                         <TextInput
                           style={styles.dateInput}
                           value={fineFilter.dateFrom}
-                          onChangeText={(text) => setFineFilter((p) => ({ ...p, dateFrom: text }))}
+                          onChangeText={(text) =>
+                            setFineFilter((prev) => ({
+                              ...prev,
+                              dateFrom: text,
+                            }))
+                          }
                           placeholder="2026-11-01"
                           placeholderTextColor={colors.textMuted}
                         />
                       </View>
+
                       <View style={styles.dateField}>
-                        <Text style={styles.filterGroupLabel}>Sampai (YYYY-MM-DD)</Text>
+                        <Text style={styles.filterGroupLabel}>
+                          Sampai (YYYY-MM-DD)
+                        </Text>
+
                         <TextInput
                           style={styles.dateInput}
                           value={fineFilter.dateTo}
-                          onChangeText={(text) => setFineFilter((p) => ({ ...p, dateTo: text }))}
+                          onChangeText={(text) =>
+                            setFineFilter((prev) => ({
+                              ...prev,
+                              dateTo: text,
+                            }))
+                          }
                           placeholder="2026-12-31"
                           placeholderTextColor={colors.textMuted}
                         />
@@ -681,21 +1010,34 @@ export default function AslabHistoryScreen() {
                     label="Status Pembayaran"
                     options={[
                       { id: 'all', label: 'Semua' },
-                      ...FINE_STATUSES.map((s) => ({ id: s, label: FINE_STATUS_LABELS[s] })),
+                      ...FINE_STATUSES.map((status) => ({
+                        id: status,
+                        label: FINE_STATUS_LABELS[status],
+                      })),
                     ]}
                     selectedId={fineFilter.status}
                     onSelect={(id) =>
-                      setFineFilter((prev) => ({ ...prev, status: id as 'all' | FineStatus }))
+                      setFineFilter((prev) => ({
+                        ...prev,
+                        status: id as 'all' | FineStatus,
+                      }))
                     }
                   />
 
                   {courseOptions.length > 0 ? (
                     <FilterChipGroup
                       label="Mata Praktikum"
-                      options={[{ id: '', label: 'Semua' }, ...courseOptions]}
+                      options={[
+                        { id: '', label: 'Semua' },
+                        ...courseOptions,
+                      ]}
                       selectedId={fineFilter.courseId}
                       onSelect={(id) =>
-                        setFineFilter((prev) => ({ ...prev, courseId: id, sessionId: '' }))
+                        setFineFilter((prev) => ({
+                          ...prev,
+                          courseId: id,
+                          sessionId: '',
+                        }))
                       }
                     />
                   ) : null}
@@ -703,10 +1045,17 @@ export default function AslabHistoryScreen() {
                   {classOptions.length > 0 ? (
                     <FilterChipGroup
                       label="Kelas"
-                      options={[{ id: '', label: 'Semua' }, ...classOptions]}
+                      options={[
+                        { id: '', label: 'Semua' },
+                        ...classOptions,
+                      ]}
                       selectedId={fineFilter.classId}
                       onSelect={(id) =>
-                        setFineFilter((prev) => ({ ...prev, classId: id, sessionId: '' }))
+                        setFineFilter((prev) => ({
+                          ...prev,
+                          classId: id,
+                          sessionId: '',
+                        }))
                       }
                     />
                   ) : null}
@@ -714,55 +1063,88 @@ export default function AslabHistoryScreen() {
                   {sessionOptions.length > 0 ? (
                     <FilterChipGroup
                       label="Sesi / Pertemuan"
-                      options={[{ id: '', label: 'Semua' }, ...sessionOptions]}
+                      options={[
+                        { id: '', label: 'Semua' },
+                        ...sessionOptions,
+                      ]}
                       selectedId={fineFilter.sessionId}
-                      onSelect={(id) => setFineFilter((prev) => ({ ...prev, sessionId: id }))}
+                      onSelect={(id) =>
+                        setFineFilter((prev) => ({
+                          ...prev,
+                          sessionId: id,
+                        }))
+                      }
                     />
                   ) : null}
 
                   <FilterChipGroup
                     label="Urutkan"
-                    options={SORT_OPTIONS.map((s) => ({ id: s.key, label: s.label }))}
+                    options={SORT_OPTIONS.map((item) => ({
+                      id: item.key,
+                      label: item.label,
+                    }))}
                     selectedId={fineFilter.sortBy}
                     onSelect={(id) =>
-                      setFineFilter((prev) => ({ ...prev, sortBy: id as FineSortKey }))
+                      setFineFilter((prev) => ({
+                        ...prev,
+                        sortBy: id as FineSortKey,
+                      }))
                     }
                   />
 
                   {hasActiveFineFilter ? (
                     <Pressable
                       accessibilityRole="button"
-                      onPress={() => setFineFilter(DEFAULT_FINE_FILTER)}
+                      onPress={() =>
+                        setFineFilter(DEFAULT_FINE_FILTER)
+                      }
                       style={styles.resetBtn}
                     >
-                      <Ionicons name="refresh-outline" size={15} color={colors.danger} />
-                      <Text style={styles.resetBtnText}>Reset Semua Filter</Text>
+                      <Ionicons
+                        name="refresh-outline"
+                        size={15}
+                        color={colors.danger}
+                      />
+                      <Text style={styles.resetBtnText}>
+                        Reset Semua Filter
+                      </Text>
                     </Pressable>
                   ) : null}
                 </View>
               ) : null}
             </View>
 
-            {/* Daftar Denda */}
+            {/* Daftar denda */}
             {!reporting.loading && filteredFines.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Ionicons name="receipt-outline" size={32} color={colors.primary} />
+                <Ionicons
+                  name="receipt-outline"
+                  size={32}
+                  color={colors.primary}
+                />
+
                 <Text style={styles.emptyTitle}>
                   {hasActiveFineFilter
                     ? 'Tidak ada data yang cocok dengan filter'
                     : 'Belum ada catatan denda'}
                 </Text>
+
                 <Text style={styles.emptyBody}>
                   {hasActiveFineFilter
                     ? 'Ubah kata kunci pencarian atau reset filter untuk melihat semua denda.'
                     : 'Tagihan denda keterlambatan dari Firestore akan tampil otomatis di sini.'}
                 </Text>
+
                 {hasActiveFineFilter ? (
                   <Pressable
-                    onPress={() => setFineFilter(DEFAULT_FINE_FILTER)}
+                    onPress={() =>
+                      setFineFilter(DEFAULT_FINE_FILTER)
+                    }
                     style={styles.emptyActionBtn}
                   >
-                    <Text style={styles.emptyActionText}>Reset Filter</Text>
+                    <Text style={styles.emptyActionText}>
+                      Reset Filter
+                    </Text>
                   </Pressable>
                 ) : null}
               </View>
@@ -770,33 +1152,73 @@ export default function AslabHistoryScreen() {
               <View style={styles.flatList}>
                 {filteredFines.map((fine, index) => {
                   const badge = FINE_STATUS_STYLE[fine.fineStatus];
+
                   return (
                     <View
                       key={fine.fineId}
-                      style={[styles.fineRow, index > 0 && styles.rowBorder]}
+                      style={[
+                        styles.fineRow,
+                        index > 0 && styles.rowBorder,
+                      ]}
                     >
                       <View style={styles.fineCopy}>
-                        <Text style={styles.fineName} numberOfLines={1}>
+                        <Text
+                          style={styles.fineName}
+                          numberOfLines={1}
+                        >
                           {fine.studentName}
-                          {fine.studentCode !== '-' ? ` · ${fine.studentCode}` : ''}
+                          {fine.studentCode !== '-'
+                            ? ` · ${fine.studentCode}`
+                            : ''}
                         </Text>
-                        <Text style={styles.fineMeta} numberOfLines={2}>
-                          {fine.courseName} · Kelas {fine.className} · {fine.sessionLabel}
+
+                        <Text
+                          style={styles.fineMeta}
+                          numberOfLines={2}
+                        >
+                          {fine.courseName} · Kelas {fine.className} ·{' '}
+                          {fine.sessionLabel}
                         </Text>
-                        <Text style={styles.fineLab} numberOfLines={2}>
+
+                        <Text
+                          style={styles.fineLab}
+                          numberOfLines={2}
+                        >
                           {fine.reason} · {formatDateLong(fine.createdAt)}
                         </Text>
+
                         {fine.orderId ? (
-                          <Text style={styles.fineOrder} numberOfLines={1}>
+                          <Text
+                            style={styles.fineOrder}
+                            numberOfLines={1}
+                          >
                             Order: {fine.orderId}
-                            {fine.paidAt ? ` · Bayar ${formatDateTime(fine.paidAt)}` : ''}
+                            {fine.paidAt
+                              ? ` · Bayar ${formatDateTime(fine.paidAt)}`
+                              : ''}
                           </Text>
                         ) : null}
                       </View>
+
                       <View style={styles.fineRight}>
-                        <Text style={styles.fineAmount}>{formatRupiah(fine.amount)}</Text>
-                        <View style={[styles.badge, { backgroundColor: badge.bg }]}>
-                          <Text style={[styles.badgeText, { color: badge.fg }]}>{badge.label}</Text>
+                        <Text style={styles.fineAmount}>
+                          {formatRupiah(fine.amount)}
+                        </Text>
+
+                        <View
+                          style={[
+                            styles.badge,
+                            { backgroundColor: badge.bg },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.badgeText,
+                              { color: badge.fg },
+                            ]}
+                          >
+                            {badge.label}
+                          </Text>
                         </View>
                       </View>
                     </View>
@@ -807,40 +1229,63 @@ export default function AslabHistoryScreen() {
           </>
         ) : null}
 
-        {/* TAB 2: DASHBOARD STATISTIK KEUANGAN */}
-        {activeTab === 'statistik' ? <FinancialCharts stats={filteredStats} /> : null}
+        {/* TAB 2: STATISTIK KEUANGAN */}
+        {activeTab === 'statistik' ? (
+          <FinancialCharts stats={filteredStats} />
+        ) : null}
 
-        {/* TAB 3: REKAP KEHADIRAN PRAKTIKUM */}
+        {/* TAB 3: REKAP KEHADIRAN */}
         {activeTab === 'kehadiran' ? (
           <>
             <View style={styles.toolbarCard}>
               <View style={styles.searchRow}>
                 <View style={styles.searchInputWrap}>
-                  <Ionicons name="search-outline" size={17} color={colors.textMuted} />
+                  <Ionicons
+                    name="search-outline"
+                    size={17}
+                    color={colors.textMuted}
+                  />
+
                   <TextInput
                     style={styles.searchInput}
                     value={attendanceFilter.searchQuery}
                     onChangeText={(text) =>
-                      setAttendanceFilter((prev) => ({ ...prev, searchQuery: text }))
+                      setAttendanceFilter((prev) => ({
+                        ...prev,
+                        searchQuery: text,
+                      }))
                     }
                     placeholder="Cari nama praktikan atau NIM..."
                     placeholderTextColor={colors.textMuted}
                   />
                 </View>
+
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setShowAttendanceFilters((v) => !v)}
-                  style={[styles.filterToggleBtn, showAttendanceFilters && styles.filterToggleActive]}
+                  onPress={() =>
+                    setShowAttendanceFilters((value) => !value)
+                  }
+                  style={[
+                    styles.filterToggleBtn,
+                    showAttendanceFilters &&
+                      styles.filterToggleActive,
+                  ]}
                 >
                   <Ionicons
                     name="options-outline"
                     size={17}
-                    color={showAttendanceFilters ? colors.textOnPrimary : colors.primaryDark}
+                    color={
+                      showAttendanceFilters
+                        ? colors.textOnPrimary
+                        : colors.primaryDark
+                    }
                   />
+
                   <Text
                     style={[
                       styles.filterToggleText,
-                      showAttendanceFilters && styles.filterToggleTextActive,
+                      showAttendanceFilters &&
+                        styles.filterToggleTextActive,
                     ]}
                   >
                     Filter
@@ -851,19 +1296,42 @@ export default function AslabHistoryScreen() {
               <View style={styles.exportRow}>
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setExportModal({ target: 'attendance', format: 'csv' })}
+                  onPress={() =>
+                    setExportModal({
+                      target: 'attendance',
+                      format: 'csv',
+                    })
+                  }
                   style={styles.exportBtnSecondary}
                 >
-                  <Ionicons name="grid-outline" size={16} color={colors.primaryDark} />
-                  <Text style={styles.exportBtnSecondaryText}>Ekspor CSV</Text>
+                  <Ionicons
+                    name="grid-outline"
+                    size={16}
+                    color={colors.primaryDark}
+                  />
+                  <Text style={styles.exportBtnSecondaryText}>
+                    Ekspor CSV
+                  </Text>
                 </Pressable>
+
                 <Pressable
                   accessibilityRole="button"
-                  onPress={() => setExportModal({ target: 'attendance', format: 'pdf' })}
+                  onPress={() =>
+                    setExportModal({
+                      target: 'attendance',
+                      format: 'pdf',
+                    })
+                  }
                   style={styles.exportBtnPrimary}
                 >
-                  <Ionicons name="document-text-outline" size={16} color={colors.textOnPrimary} />
-                  <Text style={styles.exportBtnPrimaryText}>Ekspor PDF</Text>
+                  <Ionicons
+                    name="document-text-outline"
+                    size={16}
+                    color={colors.textOnPrimary}
+                  />
+                  <Text style={styles.exportBtnPrimaryText}>
+                    Ekspor PDF
+                  </Text>
                 </Pressable>
               </View>
 
@@ -872,48 +1340,94 @@ export default function AslabHistoryScreen() {
                   {courseOptions.length > 0 ? (
                     <FilterChipGroup
                       label="Mata Praktikum"
-                      options={[{ id: '', label: 'Semua' }, ...courseOptions]}
+                      options={[
+                        { id: '', label: 'Semua' },
+                        ...courseOptions,
+                      ]}
                       selectedId={attendanceFilter.courseId}
-                      onSelect={(id) => setAttendanceFilter((p) => ({ ...p, courseId: id }))}
+                      onSelect={(id) =>
+                        setAttendanceFilter((prev) => ({
+                          ...prev,
+                          courseId: id,
+                        }))
+                      }
                     />
                   ) : null}
+
                   {classOptions.length > 0 ? (
                     <FilterChipGroup
                       label="Kelas"
-                      options={[{ id: '', label: 'Semua' }, ...classOptions]}
+                      options={[
+                        { id: '', label: 'Semua' },
+                        ...classOptions,
+                      ]}
                       selectedId={attendanceFilter.classId}
-                      onSelect={(id) => setAttendanceFilter((p) => ({ ...p, classId: id }))}
+                      onSelect={(id) =>
+                        setAttendanceFilter((prev) => ({
+                          ...prev,
+                          classId: id,
+                        }))
+                      }
                     />
                   ) : null}
+
                   <View style={styles.dateRangeRow}>
                     <View style={styles.dateField}>
-                      <Text style={styles.filterGroupLabel}>Dari (YYYY-MM-DD)</Text>
+                      <Text style={styles.filterGroupLabel}>
+                        Dari (YYYY-MM-DD)
+                      </Text>
+
                       <TextInput
                         style={styles.dateInput}
                         value={attendanceFilter.dateFrom}
-                        onChangeText={(text) => setAttendanceFilter((p) => ({ ...p, dateFrom: text }))}
+                        onChangeText={(text) =>
+                          setAttendanceFilter((prev) => ({
+                            ...prev,
+                            dateFrom: text,
+                          }))
+                        }
                         placeholder="2026-11-01"
                         placeholderTextColor={colors.textMuted}
                       />
                     </View>
+
                     <View style={styles.dateField}>
-                      <Text style={styles.filterGroupLabel}>Sampai (YYYY-MM-DD)</Text>
+                      <Text style={styles.filterGroupLabel}>
+                        Sampai (YYYY-MM-DD)
+                      </Text>
+
                       <TextInput
                         style={styles.dateInput}
                         value={attendanceFilter.dateTo}
-                        onChangeText={(text) => setAttendanceFilter((p) => ({ ...p, dateTo: text }))}
+                        onChangeText={(text) =>
+                          setAttendanceFilter((prev) => ({
+                            ...prev,
+                            dateTo: text,
+                          }))
+                        }
                         placeholder="2026-12-31"
                         placeholderTextColor={colors.textMuted}
                       />
                     </View>
                   </View>
+
                   {hasActiveAttendanceFilter ? (
                     <Pressable
-                      onPress={() => setAttendanceFilter(DEFAULT_ATTENDANCE_RECAP_FILTER)}
+                      onPress={() =>
+                        setAttendanceFilter(
+                          DEFAULT_ATTENDANCE_RECAP_FILTER,
+                        )
+                      }
                       style={styles.resetBtn}
                     >
-                      <Ionicons name="refresh-outline" size={15} color={colors.danger} />
-                      <Text style={styles.resetBtnText}>Reset Filter Kehadiran</Text>
+                      <Ionicons
+                        name="refresh-outline"
+                        size={15}
+                        color={colors.danger}
+                      />
+                      <Text style={styles.resetBtnText}>
+                        Reset Filter Kehadiran
+                      </Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -921,15 +1435,25 @@ export default function AslabHistoryScreen() {
             </View>
 
             <Text style={styles.srsNote}>
-              Aturan SRS: Izin dicatat terpisah (tidak dihitung Hadir). Tidak Hadir dihitung pada sesi berstatus ditutup.
+              Aturan SRS: Izin dicatat terpisah (tidak dihitung Hadir).
+              Tidak Hadir dihitung pada sesi berstatus ditutup.
             </Text>
 
             {attendanceRows.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Ionicons name="people-outline" size={32} color={colors.primary} />
-                <Text style={styles.emptyTitle}>Belum ada data rekap kehadiran</Text>
+                <Ionicons
+                  name="people-outline"
+                  size={32}
+                  color={colors.primary}
+                />
+
+                <Text style={styles.emptyTitle}>
+                  Belum ada data rekap kehadiran
+                </Text>
+
                 <Text style={styles.emptyBody}>
-                  Data enrollment dan presensi Firestore pada filter terpilih akan muncul di sini.
+                  Data enrollment dan presensi Firestore pada filter
+                  terpilih akan muncul di sini.
                 </Text>
               </View>
             ) : (
@@ -937,22 +1461,40 @@ export default function AslabHistoryScreen() {
                 {attendanceRows.map((row, index) => (
                   <View
                     key={row.key}
-                    style={[styles.attendanceRow, index > 0 && styles.rowBorder]}
+                    style={[
+                      styles.attendanceRow,
+                      index > 0 && styles.rowBorder,
+                    ]}
                   >
                     <View style={styles.fineCopy}>
-                      <Text style={styles.fineName} numberOfLines={1}>
+                      <Text
+                        style={styles.fineName}
+                        numberOfLines={1}
+                      >
                         {row.studentName}
-                        {row.studentCode !== '-' ? ` · ${row.studentCode}` : ''}
+                        {row.studentCode !== '-'
+                          ? ` · ${row.studentCode}`
+                          : ''}
                       </Text>
-                      <Text style={styles.fineMeta} numberOfLines={1}>
+
+                      <Text
+                        style={styles.fineMeta}
+                        numberOfLines={1}
+                      >
                         {row.courseName} · Kelas {row.className}
                       </Text>
+
                       <Text style={styles.fineLab}>
-                        Sesi: {row.totalSessions} · Hadir: {row.hadirCount} · Izin: {row.izinCount} · Tidak Hadir: {row.tidakHadirCount}
+                        Sesi: {row.totalSessions} · Hadir:{' '}
+                        {row.hadirCount} · Izin: {row.izinCount} ·
+                        Tidak Hadir: {row.tidakHadirCount}
                       </Text>
                     </View>
+
                     <View style={styles.percentPill}>
-                      <Text style={styles.percentText}>{row.attendancePercent}%</Text>
+                      <Text style={styles.percentText}>
+                        {row.attendancePercent}%
+                      </Text>
                     </View>
                   </View>
                 ))}
@@ -961,31 +1503,62 @@ export default function AslabHistoryScreen() {
           </>
         ) : null}
 
-        {/* TAB 4: AUDIT LOG & AKTIVITAS SESI */}
+        {/* TAB 4: AUDIT LOG */}
         {activeTab === 'audit' ? (
           <>
-            <Text style={styles.sectionHeading}>Audit Log Denda &amp; Pembayaran ({reporting.auditLogs.length})</Text>
+            <Text style={styles.sectionHeading}>
+              Audit Log Denda &amp; Pembayaran (
+              {reporting.auditLogs.length})
+            </Text>
+
             {reporting.auditLogs.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Ionicons name="shield-checkmark-outline" size={30} color={colors.primary} />
-                <Text style={styles.emptyTitle}>Belum ada catatan audit</Text>
+                <Ionicons
+                  name="shield-checkmark-outline"
+                  size={30}
+                  color={colors.primary}
+                />
+
+                <Text style={styles.emptyTitle}>
+                  Belum ada catatan audit
+                </Text>
+
                 <Text style={styles.emptyBody}>
-                  Setiap perubahan status pembayaran, webhook Midtrans, verifikasi, dan pembatalan denda tercatat otomatis oleh backend.
+                  Setiap perubahan status pembayaran, webhook Midtrans,
+                  verifikasi, dan pembatalan denda tercatat otomatis
+                  oleh backend.
                 </Text>
               </View>
             ) : (
               <View style={styles.flatList}>
-                {reporting.auditLogs.slice(0, 50).map((log, index) => (
-                  <AuditLogRow key={log.id} log={log} bordered={index > 0} />
-                ))}
+                {reporting.auditLogs
+                  .slice(0, 50)
+                  .map((log, index) => (
+                    <AuditLogRow
+                      key={log.id}
+                      log={log}
+                      bordered={index > 0}
+                    />
+                  ))}
               </View>
             )}
 
-            <Text style={styles.sectionHeading}>Aktivitas Sesi Selesai ({closedSessions.length})</Text>
+            <Text style={styles.sectionHeading}>
+              Aktivitas Sesi Selesai ({closedSessions.length})
+            </Text>
+
             {closedSessions.length === 0 ? (
               <View style={styles.emptyCard}>
-                <Ionicons name="time-outline" size={30} color={colors.primary} />
-                <Text style={styles.emptyTitle}>Belum ada sesi selesai</Text>
+                <Ionicons
+                  name="time-outline"
+                  size={30}
+                  color={colors.primary}
+                />
+
+                <Text style={styles.emptyTitle}>
+                  Belum ada sesi selesai
+                </Text>
+
                 <Text style={styles.emptyBody}>
                   Sesi praktikum yang telah ditutup akan tercatat di sini.
                 </Text>
@@ -994,30 +1567,64 @@ export default function AslabHistoryScreen() {
               <View style={styles.sessionList}>
                 {closedSessions.slice(0, 20).map((session) => {
                   const course = getCourseById(session.courseId);
-                  const labLabel = session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined;
+
+                  const labLabel = session.laboratoryId
+                    ? labNameById.get(session.laboratoryId)
+                    : undefined;
+
                   return (
-                    <View key={session.id} style={styles.card}>
+                    <View
+                      key={session.id}
+                      style={styles.card}
+                    >
                       <View style={styles.cardTop}>
                         <View style={styles.cardCopy}>
                           <Text style={styles.cardEyebrow}>
-                            {course ? `Semester ${course.semester} · ` : ''}Pertemuan{' '}
+                            {course
+                              ? `Semester ${course.semester} · `
+                              : ''}
+                            Pertemuan{' '}
                             {getMeetingNumber(session, sessions)}
                             {labLabel ? ` · ${labLabel}` : ''}
                           </Text>
-                          <Text style={styles.cardTitle}>{session.practicumName}</Text>
-                          <Text style={styles.cardMeta}>Kelas {session.className}</Text>
+
+                          <Text style={styles.cardTitle}>
+                            {session.practicumName}
+                          </Text>
+
+                          <Text style={styles.cardMeta}>
+                            Kelas {session.className}
+                          </Text>
                         </View>
+
                         <StatusBadge status={session.status} />
                       </View>
+
                       <View style={styles.metaRow}>
                         <View style={styles.metaItem}>
-                          <Ionicons name="calendar-outline" size={14} color={colors.primary} />
-                          <Text style={styles.metaText}>{formatDateLong(session.startsAt)}</Text>
-                        </View>
-                        <View style={styles.metaItem}>
-                          <Ionicons name="time-outline" size={14} color={colors.primary} />
+                          <Ionicons
+                            name="calendar-outline"
+                            size={14}
+                            color={colors.primary}
+                          />
+
                           <Text style={styles.metaText}>
-                            {formatTimeRange(session.startsAt, session.endsAt)}
+                            {formatDateLong(session.startsAt)}
+                          </Text>
+                        </View>
+
+                        <View style={styles.metaItem}>
+                          <Ionicons
+                            name="time-outline"
+                            size={14}
+                            color={colors.primary}
+                          />
+
+                          <Text style={styles.metaText}>
+                            {formatTimeRange(
+                              session.startsAt,
+                              session.endsAt,
+                            )}
                           </Text>
                         </View>
                       </View>
@@ -1038,9 +1645,21 @@ export default function AslabHistoryScreen() {
             : 'Konfirmasi Ekspor Rekap Kehadiran'
         }
         format={exportModal?.format ?? 'csv'}
-        scopes={exportModal?.target === 'fines' ? fineScopeChoices : undefined}
-        selectedScope={exportModal?.target === 'fines' ? exportScope : undefined}
-        onSelectScope={exportModal?.target === 'fines' ? setExportScope : undefined}
+        scopes={
+          exportModal?.target === 'fines'
+            ? fineScopeChoices
+            : undefined
+        }
+        selectedScope={
+          exportModal?.target === 'fines'
+            ? exportScope
+            : undefined
+        }
+        onSelectScope={
+          exportModal?.target === 'fines'
+            ? setExportScope
+            : undefined
+        }
         filenamePreview={exportFilename}
         recordCount={
           exportModal?.target === 'fines'
@@ -1071,18 +1690,34 @@ function FilterChipGroup({
   return (
     <View style={styles.filterGroup}>
       <Text style={styles.filterGroupLabel}>{label}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-        {options.map((opt) => {
-          const active = opt.id === selectedId;
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipRow}
+      >
+        {options.map((option) => {
+          const active = option.id === selectedId;
+
           return (
             <Pressable
-              key={opt.id || '__all'}
+              key={option.id || '__all'}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              onPress={() => onSelect(opt.id)}
-              style={[styles.chip, active && styles.chipActive]}
+              onPress={() => onSelect(option.id)}
+              style={[
+                styles.chip,
+                active && styles.chipActive,
+              ]}
             >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{opt.label}</Text>
+              <Text
+                style={[
+                  styles.chipText,
+                  active && styles.chipTextActive,
+                ]}
+              >
+                {option.label}
+              </Text>
             </Pressable>
           );
         })}
@@ -1091,12 +1726,21 @@ function FilterChipGroup({
   );
 }
 
-function AuditLogRow({ log, bordered }: { log: AuditLogEntry; bordered: boolean }) {
-  const actionLabel = AUDIT_ACTION_LABELS[log.action] ?? log.action;
+function AuditLogRow({
+  log,
+  bordered,
+}: {
+  log: AuditLogEntry;
+  bordered: boolean;
+}) {
+  const actionLabel =
+    AUDIT_ACTION_LABELS[log.action] ?? log.action;
+
   const paymentDiff =
     log.paymentStatusBefore || log.paymentStatusAfter
       ? `Payment: ${log.paymentStatusBefore ?? '-'} → ${log.paymentStatusAfter ?? '-'}`
       : null;
+
   const fineDiff =
     log.fineStatusBefore || log.fineStatusAfter
       ? `Denda: ${log.fineStatusBefore ?? '-'} → ${log.fineStatusAfter ?? '-'}`
@@ -1106,49 +1750,67 @@ function AuditLogRow({ log, bordered }: { log: AuditLogEntry; bordered: boolean 
     <View style={[styles.auditRow, bordered && styles.rowBorder]}>
       <View style={styles.auditTop}>
         <Text style={styles.auditAction}>{actionLabel}</Text>
-        <Text style={styles.auditTime}>{formatDateTime(log.createdAt)}</Text>
+        <Text style={styles.auditTime}>
+          {formatDateTime(log.createdAt)}
+        </Text>
       </View>
+
       <Text style={styles.auditMeta}>
         Aktor: {log.actorUid} ({log.actorRole}) · Sumber: {log.source}
       </Text>
+
       {paymentDiff || fineDiff ? (
         <Text style={styles.auditDiff}>
           {[paymentDiff, fineDiff].filter(Boolean).join(' · ')}
         </Text>
       ) : null}
+
       <Text style={styles.auditRef} numberOfLines={2}>
-        {log.gatewayOrderId ? `Order: ${log.gatewayOrderId} · ` : ''}
-        {log.fineId ? `Denda: ${log.fineId}` : `Target: ${log.targetId}`}
-        {log.reconciliationRequired ? ' · PERLU REKONSILIASI' : ''}
+        {log.gatewayOrderId
+          ? `Order: ${log.gatewayOrderId} · `
+          : ''}
+        {log.fineId
+          ? `Denda: ${log.fineId}`
+          : `Target: ${log.targetId}`}
+        {log.reconciliationRequired
+          ? ' · PERLU REKONSILIASI'
+          : ''}
       </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.surface },
-  content: {
-    paddingHorizontal: spacing.xxl,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.xxxl,
-    gap: spacing.lg,
+  container: {
+    flex: 1,
+    backgroundColor: colors.surface,
   },
-  header: {
+
+  topBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    backgroundColor: colors.surface,
   },
-  title: {
-    color: colors.primary,
+
+  topBarCopy: {
+    gap: 1,
+  },
+
+  eyebrow: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+
+  headerTitle: {
+    color: colors.text,
     fontFamily: fonts.heading,
-    fontSize: 27,
-    lineHeight: 33,
-    letterSpacing: -0.5,
+    fontSize: 22,
   },
-  topBarCopy: { gap: 1 },
-  eyebrow: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 12 },
-  headerTitle: { color: colors.text, fontFamily: fonts.heading, fontSize: 22 },
+
   refreshBtn: {
     width: 44,
     height: 44,
@@ -1157,16 +1819,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+
   tabBarWrap: {
     flexGrow: 0,
     backgroundColor: colors.surface,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+
   tabStrip: {
     paddingHorizontal: spacing.lg,
     gap: spacing.md,
   },
+
   tabItem: {
     minHeight: 44,
     justifyContent: 'center',
@@ -1175,9 +1840,22 @@ const styles = StyleSheet.create({
     borderBottomWidth: 2.5,
     borderBottomColor: 'transparent',
   },
-  tabItemActive: { borderBottomColor: colors.primary },
-  tabText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 13 },
-  tabTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+
+  tabItemActive: {
+    borderBottomColor: colors.primary,
+  },
+
+  tabText: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+
+  tabTextActive: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+  },
+
   content: {
     width: '100%',
     maxWidth: 780,
@@ -1186,6 +1864,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.xxxl,
     gap: spacing.md,
   },
+
   feedbackBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1194,9 +1873,24 @@ const styles = StyleSheet.create({
     borderRadius: radius.md,
     borderWidth: 1,
   },
-  feedbackSuccess: { borderColor: colors.success, backgroundColor: colors.successBg },
-  feedbackError: { borderColor: colors.danger, backgroundColor: colors.dangerBg },
-  feedbackText: { flex: 1, color: colors.text, fontFamily: fonts.semiBold, fontSize: 13 },
+
+  feedbackSuccess: {
+    borderColor: colors.success,
+    backgroundColor: colors.successBg,
+  },
+
+  feedbackError: {
+    borderColor: colors.danger,
+    backgroundColor: colors.dangerBg,
+  },
+
+  feedbackText: {
+    flex: 1,
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1207,9 +1901,26 @@ const styles = StyleSheet.create({
     borderColor: colors.danger,
     backgroundColor: colors.dangerBg,
   },
-  errorText: { flex: 1, color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13 },
-  retryLink: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 8 },
-  retryLinkText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 13 },
+
+  errorText: {
+    flex: 1,
+    color: colors.danger,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+
+  retryLink: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+
+  retryLinkText: {
+    color: colors.danger,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
   loadingCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1221,57 +1932,63 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
-  loadingText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 13 },
+
+  loadingText: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+
   summaryPanel: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subFilterPillSelected: {
-    backgroundColor: colors.primary,
-    borderColor: colors.primary,
+
+  summaryCell: {
+    flex: 1.6,
+    gap: 2,
   },
-  subFilterPillPressed: { backgroundColor: colors.primarySofter },
-  subFilterText: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 12 },
-  subFilterTextSelected: { color: colors.textOnPrimary, fontFamily: fonts.bold },
-  groupedCard: {
-    borderRadius: 22,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    ...shadows.card,
+
+  summaryRightCell: {
+    flex: 0.7,
+    alignItems: 'flex-end',
+    gap: 2,
   },
-  summaryCell: { flex: 1.6, gap: 2 },
-  summaryRightCell: { flex: 0.7, alignItems: 'flex-end', gap: 2 },
+
   summaryDivider: {
     width: 1,
     height: 46,
     backgroundColor: colors.border,
     marginHorizontal: spacing.md,
   },
-  summaryLabel: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
+
+  summaryLabel: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
   summaryValue: {
     color: colors.primary,
     fontFamily: fonts.heading,
     fontSize: 14,
     fontVariant: ['tabular-nums'],
   },
-  headerCountPill: {
-    minWidth: 24,
-    height: 22,
-    paddingHorizontal: 7,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerCountText: {
-    color: colors.textOnPrimary,
-    fontFamily: fonts.bold,
-    fontSize: 11,
+
+  summaryCount: {
+    color: colors.primary,
+    fontFamily: fonts.heading,
+    fontSize: 24,
     fontVariant: ['tabular-nums'],
   },
-  summarySub: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12 },
+
+  summarySub: {
+    color: colors.textMuted,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+  },
+
   toolbarCard: {
     gap: spacing.sm,
     padding: spacing.md,
@@ -1281,7 +1998,13 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     ...shadows.card,
   },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
+
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+
   searchInputWrap: {
     flex: 1,
     minHeight: 44,
@@ -1294,6 +2017,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.backgroundAlt,
   },
+
   searchInput: {
     flex: 1,
     color: colors.text,
@@ -1301,6 +2025,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     paddingVertical: 8,
   },
+
   filterToggleBtn: {
     minHeight: 44,
     flexDirection: 'row',
@@ -1312,10 +2037,27 @@ const styles = StyleSheet.create({
     borderColor: colors.primarySoft,
     backgroundColor: colors.primarySofter,
   },
-  filterToggleActive: { backgroundColor: colors.primary, borderColor: colors.primary },
-  filterToggleText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
-  filterToggleTextActive: { color: colors.textOnPrimary },
-  exportRow: { flexDirection: 'row', gap: spacing.sm },
+
+  filterToggleActive: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+
+  filterToggleText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
+  filterToggleTextActive: {
+    color: colors.textOnPrimary,
+  },
+
+  exportRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+
   exportBtnSecondary: {
     flex: 1,
     minHeight: 44,
@@ -1328,7 +2070,13 @@ const styles = StyleSheet.create({
     borderColor: colors.primarySoft,
     backgroundColor: colors.primarySofter,
   },
-  exportBtnSecondaryText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+
+  exportBtnSecondaryText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
   exportBtnPrimary: {
     flex: 1,
     minHeight: 44,
@@ -1339,16 +2087,35 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
     backgroundColor: colors.primary,
   },
-  exportBtnPrimaryText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
+
+  exportBtnPrimaryText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
   filterPanel: {
     gap: spacing.sm,
     paddingTop: spacing.sm,
     borderTopWidth: 1,
     borderTopColor: colors.border,
   },
-  filterGroup: { gap: 4 },
-  filterGroupLabel: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 12 },
-  chipRow: { gap: spacing.xs, paddingVertical: 2 },
+
+  filterGroup: {
+    gap: 4,
+  },
+
+  filterGroupLabel: {
+    color: colors.textSecondary,
+    fontFamily: fonts.bold,
+    fontSize: 12,
+  },
+
+  chipRow: {
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+
   chip: {
     minHeight: 36,
     justifyContent: 'center',
@@ -1358,11 +2125,33 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.surfaceMuted,
   },
-  chipActive: { borderColor: colors.primary, backgroundColor: colors.primarySoft },
-  chipText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
-  chipTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
-  dateRangeRow: { flexDirection: 'row', gap: spacing.sm },
-  dateField: { flex: 1, gap: 4 },
+
+  chipActive: {
+    borderColor: colors.primary,
+    backgroundColor: colors.primarySoft,
+  },
+
+  chipText: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  chipTextActive: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+  },
+
+  dateRangeRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+
+  dateField: {
+    flex: 1,
+    gap: 4,
+  },
+
   dateInput: {
     minHeight: 40,
     paddingHorizontal: spacing.sm,
@@ -1374,6 +2163,7 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 13,
   },
+
   resetBtn: {
     alignSelf: 'flex-start',
     minHeight: 36,
@@ -1382,23 +2172,33 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: spacing.sm,
   },
-  resetBtnText: { color: colors.danger, fontFamily: fonts.bold, fontSize: 13 },
+
+  resetBtnText: {
+    color: colors.danger,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+
   srsNote: {
     color: colors.textSecondary,
     fontFamily: fonts.regular,
     fontSize: 12,
     lineHeight: 18,
   },
+
   flatList: {
     borderRadius: radius.md,
     backgroundColor: colors.surface,
   },
-  sessionRow: {
+
+  fineRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.md,
     padding: spacing.md,
+    backgroundColor: colors.surface,
   },
+
   attendanceRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1407,34 +2207,66 @@ const styles = StyleSheet.create({
     paddingVertical: 14,
     backgroundColor: colors.surface,
   },
-  rowBorder: { borderTopWidth: 1, borderTopColor: '#F7E6EE' },
-  rowIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: colors.primarySofter,
-    alignItems: 'center',
-    justifyContent: 'center',
+
+  rowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: colors.border,
   },
-  rowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
-  fineCopy: { flex: 1, minWidth: 0, gap: 2 },
-  fineName: { color: colors.text, fontFamily: fonts.bold, fontSize: 14 },
-  fineMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
-  fineLab: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12 },
-  fineOrder: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 11, marginTop: 2 },
-  fineRight: { alignItems: 'flex-end', gap: 5 },
+
+  fineCopy: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+
+  fineName: {
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 14,
+  },
+
+  fineMeta: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  fineLab: {
+    color: colors.textMuted,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+  },
+
+  fineOrder: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 11,
+    marginTop: 2,
+  },
+
+  fineRight: {
+    alignItems: 'flex-end',
+    gap: 5,
+  },
+
   fineAmount: {
     color: colors.ink,
     fontFamily: fonts.heading,
     fontSize: 13.5,
     fontVariant: ['tabular-nums'],
   },
+
   badge: {
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: radius.pill,
   },
-  badgeText: { fontFamily: fonts.bold, fontSize: 11 },
+
+  badgeText: {
+    fontFamily: fonts.bold,
+    fontSize: 11,
+  },
+
   percentPill: {
     minWidth: 58,
     paddingHorizontal: spacing.sm,
@@ -1443,31 +2275,68 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySofter,
     alignItems: 'center',
   },
+
   percentText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
     fontSize: 13,
     fontVariant: ['tabular-nums'],
   },
+
   sectionHeading: {
     color: colors.primaryDeep,
     fontFamily: fonts.heading,
     fontSize: 16,
     marginTop: spacing.xs,
   },
-  auditRow: { padding: spacing.md, gap: 3 },
+
+  auditRow: {
+    padding: spacing.md,
+    gap: 3,
+  },
+
   auditTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
-  auditAction: { color: colors.primaryDeep, fontFamily: fonts.bold, fontSize: 13, flex: 1 },
-  auditTime: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11 },
-  auditMeta: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 12 },
-  auditDiff: { color: colors.text, fontFamily: fonts.semiBold, fontSize: 12 },
-  auditRef: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 11 },
-  sessionList: { gap: spacing.sm },
+
+  auditAction: {
+    color: colors.primaryDeep,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+    flex: 1,
+  },
+
+  auditTime: {
+    color: colors.textMuted,
+    fontFamily: fonts.regular,
+    fontSize: 11,
+  },
+
+  auditMeta: {
+    color: colors.textSecondary,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  auditDiff: {
+    color: colors.text,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  auditRef: {
+    color: colors.textMuted,
+    fontFamily: fonts.regular,
+    fontSize: 11,
+  },
+
+  sessionList: {
+    gap: spacing.sm,
+  },
+
   card: {
     backgroundColor: colors.surface,
     borderRadius: radius.md,
@@ -1477,45 +2346,88 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
     ...shadows.card,
   },
-  cardTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.sm },
-  cardCopy: { flex: 1, gap: 2 },
-  cardEyebrow: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 12 },
-  cardTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15 },
-  cardMeta: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg },
-  metaItem: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },
-  metaText: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 12 },
-  emptyCard: {
-    padding: spacing.xl,
+
+  cardTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: spacing.sm,
+  },
+
+  cardCopy: {
+    flex: 1,
+    gap: 2,
+  },
+
+  cardEyebrow: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 12,
+  },
+
+  cardTitle: {
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+  },
+
+  cardMeta: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+  },
+
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.lg,
+  },
+
+  metaItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: spacing.xs,
+  },
+
+  metaText: {
+    color: colors.textSecondary,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+  },
+
+  emptyCard: {
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.xxl,
+    gap: spacing.xs,
   },
-  emptyIconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySofter,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
+
+  emptyTitle: {
+    color: colors.text,
+    fontFamily: fonts.bold,
+    fontSize: 15,
+    textAlign: 'center',
   },
-  emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15, textAlign: 'center' },
+
   emptyBody: {
     color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
-    lineHeight: 19,
   },
+
   emptyActionBtn: {
     minHeight: 40,
     justifyContent: 'center',
+    alignSelf: 'center',
     marginTop: spacing.xs,
     paddingHorizontal: spacing.lg,
     borderRadius: radius.pill,
     backgroundColor: colors.primary,
   },
-  emptyActionText: { color: colors.textOnPrimary, fontFamily: fonts.bold, fontSize: 13 },
+
+  emptyActionText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
 });
