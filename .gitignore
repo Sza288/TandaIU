@@ -53,3 +53,11 @@ google-services.json
 
 # Read-only Production audit output can contain original Firestore document IDs.
 /reports/firestore-production-audit.json
+
+# Cloudflare Worker local dev secrets and build output
+worker/.dev.vars
+worker/.dev.vars.*
+!worker/.dev.vars.example
+worker/.wrangler/
+worker/dist/
+worker/node_modules/
