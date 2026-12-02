@@ -4,6 +4,12 @@ import { getFirestore, FieldValue, Timestamp, type DocumentData, type Transactio
 import { setGlobalOptions } from 'firebase-functions/v2';
 import { HttpsError, onCall } from 'firebase-functions/v2/https';
 import { getSessionTimeFailure } from './sessionWindow.js';
+import {
+  createFineIfLateInTransaction,
+  evaluateAttendanceLateness,
+  parseConfiguredLateFineAmount,
+  readGracePeriodMinutes,
+} from './payments/createFineIfLate.js';
 
 if (getApps().length === 0) {
   initializeApp();
@@ -86,15 +92,6 @@ function timestampToMillis(value: unknown): number | null {
 
 function isValidSemesterParity(value: unknown): value is 'ganjil' | 'genap' {
   return value === 'ganjil' || value === 'genap';
-}
-
-function parseSessionId(rawData: unknown): string {
-  const data = getCallableData(rawData);
-  const sessionId = typeof data.sessionId === 'string' ? data.sessionId.trim() : '';
-  if (!sessionId || sessionId.includes('/')) {
-    reject('invalid-argument', 'Identitas sesi tidak valid.');
-  }
-  return sessionId;
 }
 
 async function assertSessionMatchesClass(
@@ -313,6 +310,29 @@ async function recordAttendance(
       reject('already-exists', 'Kamu sudah melakukan presensi pada sesi ini.');
     }
     const attendedAt = Timestamp.now();
+    const startsAtMs = timestampToMillis(session.startsAt) ?? attendedAt.toMillis();
+    const gracePeriodMinutes = readGracePeriodMinutes(laboratory?.gracePeriodMinutes);
+    const lateness = evaluateAttendanceLateness({
+      startsAtMs,
+      attendedAtMs: attendedAt.toMillis(),
+      gracePeriodMinutes,
+    });
+
+    const fineOutcome = await createFineIfLateInTransaction(db, transaction, {
+      sessionId,
+      uid,
+      actorUid: uid,
+      actorRole: 'praktikan',
+      configuredAmountIdr: parseConfiguredLateFineAmount(process.env.LATE_FINE_AMOUNT_IDR),
+      now: attendedAt,
+      inlineAttendance: {
+        startsAtMs,
+        attendedAtMs: attendedAt.toMillis(),
+        gracePeriodMinutes,
+        status: 'hadir',
+      },
+    });
+
     transaction.create(attendanceRef, {
       sessionId,
       praktikanId: uid,
@@ -322,6 +342,9 @@ async function recordAttendance(
       attendedAt,
       status: 'hadir',
       attendanceMethod: method,
+      lateStatus: lateness.lateStatus,
+      graceDeadlineAt: lateness.graceDeadlineAt,
+      lateMinutes: lateness.lateMinutes,
       latitude,
       longitude,
       accuracyMeters,
@@ -334,6 +357,11 @@ async function recordAttendance(
       ok: true,
       distanceMeters: Math.round(distanceMeters * 10) / 10,
       radiusMeters,
+      lateStatus: lateness.lateStatus,
+      graceDeadlineAt: lateness.graceDeadlineAt,
+      lateMinutes: lateness.lateMinutes,
+      fineCreated: fineOutcome.fineCreated,
+      fineId: fineOutcome.fineId,
     };
   });
 }
@@ -523,106 +551,6 @@ export const revokeAttendanceQr = onCall(async (request) => {
   });
 });
 
-export const openSession = onCall(async (request) => {
-  if (!request.auth) reject('unauthenticated', 'Autentikasi diperlukan.');
-  const uid = request.auth.uid;
-  const assistantSemesterParity = request.auth.token.assistantSemesterParity;
-  if (!isValidSemesterParity(assistantSemesterParity)) {
-    reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-  }
-  const sessionId = parseSessionId(request.data);
-
-  const profileRef = db.doc(`users/${uid}`);
-  const sessionRef = db.doc(`sessions/${sessionId}`);
-  await db.runTransaction(async (transaction) => {
-    const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists
-      || !['asisten', 'assistant'].includes(profileSnapshot.data()?.role)) {
-      reject('permission-denied', 'Hanya asisten yang dapat membuka sesi.');
-    }
-    const sessionSnapshot = await transaction.get(sessionRef);
-    if (!sessionSnapshot.exists) {
-      reject('not-found', 'Sesi tidak ditemukan.', { reasonCode: 'SESSION_NOT_FOUND' });
-    }
-    const session = sessionSnapshot.data()!;
-    if (session.assistantUid !== uid
-      || !isValidSemesterParity(session.semesterParity)
-      || session.semesterParity !== assistantSemesterParity) {
-      reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-    }
-    await assertSessionMatchesClass(transaction, session);
-
-    if (session.status === 'dibuka') {
-      reject('failed-precondition', 'Sesi sudah dibuka.');
-    }
-    if (session.status !== 'terjadwal') {
-      reject('failed-precondition', 'Sesi yang sudah ditutup atau dibatalkan tidak dapat dibuka kembali.');
-    }
-
-    const startsAtMs = timestampToMillis(session.startsAt);
-    const endsAtMs = timestampToMillis(session.endsAt);
-    const timeFailure = getSessionTimeFailure(startsAtMs, endsAtMs, Date.now());
-    if (startsAtMs === null || endsAtMs === null || timeFailure === 'SESSION_TIME_INVALID') {
-      reject('failed-precondition', 'Waktu sesi praktikum tidak valid.');
-    }
-    if (timeFailure === 'SESSION_ENDED') {
-      reject('failed-precondition', 'Sesi yang waktunya sudah berakhir tidak dapat dibuka.');
-    }
-
-    transaction.update(sessionRef, {
-      status: 'dibuka',
-      startsAt: Timestamp.fromMillis(startsAtMs),
-      endsAt: Timestamp.fromMillis(endsAtMs),
-    });
-  });
-  return { ok: true };
-});
-
-export const closeSession = onCall(async (request) => {
-  if (!request.auth) reject('unauthenticated', 'Autentikasi diperlukan.');
-  const uid = request.auth.uid;
-  const assistantSemesterParity = request.auth.token.assistantSemesterParity;
-  if (!isValidSemesterParity(assistantSemesterParity)) {
-    reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-  }
-  const sessionId = parseSessionId(request.data);
-
-  const profileRef = db.doc(`users/${uid}`);
-  const sessionRef = db.doc(`sessions/${sessionId}`);
-  const qrRef = db.doc(`attendanceQrTokens/${sessionId}`);
-  await db.runTransaction(async (transaction) => {
-    const profileSnapshot = await transaction.get(profileRef);
-    if (!profileSnapshot.exists
-      || !['asisten', 'assistant'].includes(profileSnapshot.data()?.role)) {
-      reject('permission-denied', 'Hanya asisten yang dapat menutup sesi.');
-    }
-    const sessionSnapshot = await transaction.get(sessionRef);
-    if (!sessionSnapshot.exists) {
-      reject('not-found', 'Sesi tidak ditemukan.', { reasonCode: 'SESSION_NOT_FOUND' });
-    }
-    const session = sessionSnapshot.data();
-    if (session?.assistantUid !== uid
-      || !isValidSemesterParity(session?.semesterParity)
-      || session.semesterParity !== assistantSemesterParity) {
-      reject('permission-denied', 'Anda tidak memiliki kewenangan terhadap sesi ini.');
-    }
-    await assertSessionMatchesClass(transaction, session);
-    if (session.status !== 'dibuka') {
-      reject('failed-precondition', 'Hanya sesi yang sedang dibuka yang dapat ditutup.');
-    }
-
-    const qrSnapshot = await transaction.get(qrRef);
-    transaction.update(sessionRef, { status: 'ditutup' });
-    if (qrSnapshot.exists && qrSnapshot.data()?.revokedAt == null) {
-      transaction.update(qrRef, {
-        revokedAt: FieldValue.serverTimestamp(),
-        revokedBy: uid,
-      });
-    }
-  });
-  return { ok: true };
-});
-
 export const cancelAttendance = onCall(async (request) => {
   if (!request.auth) {
     reject('unauthenticated', 'Autentikasi diperlukan.');
@@ -693,4 +621,7 @@ export const cancelAttendance = onCall(async (request) => {
 export { permitResult } from './permitResult';
 export { scheduleChanged } from './scheduleChanged';
 export { sessionOpened } from './sessionOpened';
+export { openSession, closeSession } from './sessionControl';
+export { syncAsprakAccess } from './asprakAccess';
+export * from './payments/index';
 
