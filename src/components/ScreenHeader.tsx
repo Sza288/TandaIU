@@ -14,7 +14,6 @@ type Props = {
 
 export default function ScreenHeader({
   title,
-  eyebrow,
   right,
   onBack,
   fallbackHref = '/home',
@@ -45,7 +44,6 @@ export default function ScreenHeader({
       </TouchableOpacity>
 
       <View style={styles.center}>
-        {eyebrow ? <Text style={styles.eyebrow}>{eyebrow}</Text> : null}
         <Text style={styles.title} numberOfLines={1}>
           {title}
         </Text>

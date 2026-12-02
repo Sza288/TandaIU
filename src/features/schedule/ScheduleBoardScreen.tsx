@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import { useMemo } from 'react';
+import { router, Stack } from 'expo-router';
+import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -16,10 +16,9 @@ import { useEnrollments } from '../../hooks/useEnrollments';
 import { useLaboratories } from '../../hooks/useLaboratories';
 import { useSchedules } from '../../hooks/useSchedules';
 import { useAuthSession } from '../auth/AuthSessionContext';
-import { goBackOr } from '../crud/crud.utils';
 import { getCourseById } from '../../utils/academic';
 import type { ScheduleDoc } from '../../types/praktikum';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 
 type DayKey = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
@@ -35,7 +34,17 @@ const DAY_LABEL: Record<number, string> = {
   6: 'Sabtu',
 };
 
+const DAY_FILTERS: { day: DayKey | null; label: string }[] = [
+  { day: null, label: 'Semua' },
+  { day: 1, label: 'Sen' },
+  { day: 2, label: 'Sel' },
+  { day: 3, label: 'Rab' },
+  { day: 4, label: 'Kam' },
+  { day: 5, label: 'Jum' },
+];
+
 export default function ScheduleBoardScreen() {
+  const [selectedDay, setSelectedDay] = useState<DayKey | null>(null);
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const role = profile?.role ?? null;
@@ -63,7 +72,7 @@ export default function ScheduleBoardScreen() {
     [laboratoryResult.data],
   );
 
-  const groups = useMemo(() => {
+  const allGroups = useMemo(() => {
     const byDay = new Map<DayKey, ScheduleDoc[]>();
     for (const schedule of scheduleResult.data) {
       if (!classById.has(schedule.classId)) continue;
@@ -83,6 +92,18 @@ export default function ScheduleBoardScreen() {
       }));
   }, [classById, scheduleResult.data]);
 
+  const groups = useMemo(
+    () => (selectedDay === null
+      ? allGroups
+      : allGroups.filter((group) => group.day === selectedDay)),
+    [allGroups, selectedDay],
+  );
+
+  const totalVisibleSchedules = useMemo(
+    () => groups.reduce((sum, group) => sum + group.schedules.length, 0),
+    [groups],
+  );
+
   const loading = classResult.loading
     || scheduleResult.loading
     || (role === 'praktikan' && enrollmentResult.loading);
@@ -90,10 +111,9 @@ export default function ScheduleBoardScreen() {
     ?? scheduleResult.error
     ?? (role === 'praktikan' ? enrollmentResult.error : null);
 
-  const handleBack = () => goBackOr(router, role === 'praktikan' ? '/praktikan' : '/assistant');
-
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.header}>
           <Pressable
@@ -116,12 +136,34 @@ export default function ScheduleBoardScreen() {
             </Text>
             <Text style={styles.title}>Jadwal Mingguan</Text>
           </View>
-          <View style={styles.headerBalance} />
         </View>
 
-        <Text style={styles.subtitle}>
-          Pola jadwal praktikum per hari. Ketuk jadwal untuk melihat detailnya.
-        </Text>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.dayStrip}
+        >
+          {DAY_FILTERS.map((item) => {
+            const selected = selectedDay === item.day;
+            return (
+              <Pressable
+                key={item.label}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => setSelectedDay(item.day)}
+                style={({ pressed }) => [
+                  styles.dayPill,
+                  selected && styles.dayPillSelected,
+                  pressed && !selected && styles.dayPillPressed,
+                ]}
+              >
+                <Text style={[styles.dayPillText, selected && styles.dayPillTextSelected]}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
 
         {loading ? (
           <View style={styles.stateCard}>
@@ -130,79 +172,89 @@ export default function ScheduleBoardScreen() {
           </View>
         ) : error ? (
           <View style={styles.stateCard}>
-            <Ionicons name="cloud-offline-outline" size={32} color={colors.danger} />
+            <View style={styles.stateIconCircleDanger}>
+              <Ionicons name="cloud-offline-outline" size={22} color={colors.danger} />
+            </View>
             <Text style={styles.stateTitle}>Jadwal tidak dapat dimuat</Text>
             <Text style={styles.stateText}>{error}</Text>
           </View>
         ) : groups.length === 0 ? (
           <View style={styles.stateCard}>
-            <Ionicons name="calendar-clear-outline" size={32} color={colors.textSecondary} />
+            <View style={styles.stateIconCircle}>
+              <Ionicons name="calendar-clear-outline" size={22} color={colors.primaryDark} />
+            </View>
             <Text style={styles.stateTitle}>Belum ada jadwal</Text>
             <Text style={styles.stateText}>
-              Jadwal praktikum Senin sampai Jumat akan tampil di sini.
+              {selectedDay !== null
+                ? `Tidak ada jadwal praktikum pada hari ${DAY_LABEL[selectedDay]}.`
+                : 'Jadwal praktikum Senin sampai Jumat akan tampil di sini.'}
             </Text>
           </View>
         ) : (
-          groups.map(({ day, schedules }) => (
-            <View key={day} style={styles.daySection}>
-              <View style={styles.dayHeader}>
-                <Text style={styles.dayLabel}>{DAY_LABEL[day]}</Text>
-                <View style={styles.dayLine} />
-                <Text style={styles.dayCount}>{schedules.length}</Text>
-              </View>
+          <View style={styles.dayGroups}>
+            {groups.map(({ day, schedules }) => (
+              <View key={day} style={styles.groupedCard}>
+                <View style={styles.groupedHeader}>
+                  <View style={styles.groupedHeaderLeft}>
+                    <Ionicons name="calendar" size={14} color={colors.primary} />
+                    <Text style={styles.groupedHeaderTitle}>{DAY_LABEL[day]}</Text>
+                  </View>
+                  <View style={styles.headerCountPill}>
+                    <Text style={styles.headerCountText}>{schedules.length}</Text>
+                  </View>
+                </View>
 
-              {schedules.map((schedule) => {
-                const classDoc = classById.get(schedule.classId);
-                const laboratoryName = (schedule.laboratoryId
-                  ? laboratoryById.get(schedule.laboratoryId)?.name
-                  : undefined)
-                  ?? schedule.room
-                  ?? 'Laboratorium tidak diketahui';
-                const courseName = getCourseById(schedule.courseId)?.name
-                  ?? classDoc?.className
-                  ?? 'Praktikum';
+                {schedules.map((schedule, index) => {
+                  const classDoc = classById.get(schedule.classId);
+                  const laboratoryName = (schedule.laboratoryId
+                    ? laboratoryById.get(schedule.laboratoryId)?.name
+                    : undefined)
+                    ?? schedule.room
+                    ?? 'Laboratorium tidak diketahui';
+                  const courseName = getCourseById(schedule.courseId)?.name
+                    ?? classDoc?.className
+                    ?? 'Praktikum';
 
-                return (
-                  <Pressable
-                    key={schedule.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Jadwal ${courseName}`}
-                    onPress={() =>
-                      router.push({
-                        pathname: '/schedule/schedule/[id]',
-                        params: { id: schedule.id },
-                      })}
-                    style={({ pressed }) => [styles.card, pressed && styles.pressed]}
-                  >
-                    <View style={styles.timeBlock}>
-                      <Text style={styles.timeStart}>{schedule.startTime}</Text>
-                      <Text style={styles.timeEnd}>{schedule.endTime}</Text>
-                    </View>
+                  return (
+                    <Pressable
+                      key={schedule.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Jadwal ${courseName}`}
+                      onPress={() =>
+                        router.push({
+                          pathname: '/schedule/schedule/[id]',
+                          params: { id: schedule.id },
+                        })}
+                      style={({ pressed }) => [
+                        styles.scheduleRow,
+                        index > 0 && styles.rowBorder,
+                        pressed && styles.rowPressed,
+                      ]}
+                    >
+                      <View style={styles.timePill}>
+                        <Text style={styles.timeStart}>{schedule.startTime}</Text>
+                        <Text style={styles.timeEnd}>{schedule.endTime}</Text>
+                      </View>
 
-                    <View style={styles.cardDivider} />
-
-                    <View style={styles.cardCopy}>
-                      <Text style={styles.cardTitle} numberOfLines={2}>
-                        {courseName}
-                      </Text>
-                      <View style={styles.metaRow}>
-                        <Ionicons name="school-outline" size={12} color={colors.textMuted} />
-                        <Text style={styles.metaText}>
-                          {classDoc ? `Kelas ${classDoc.className}` : 'Kelas tidak diketahui'}
+                      <View style={styles.rowCopy}>
+                        <Text style={styles.rowTitle} numberOfLines={2}>
+                          {courseName}
+                        </Text>
+                        <Text style={styles.rowMeta} numberOfLines={1}>
+                          {[
+                            classDoc ? `Kelas ${classDoc.className}` : null,
+                            laboratoryName,
+                          ].filter(Boolean).join(' · ')}
                         </Text>
                       </View>
-                      <View style={styles.metaRow}>
-                        <Ionicons name="location-outline" size={12} color={colors.textMuted} />
-                        <Text style={styles.metaText} numberOfLines={1}>{laboratoryName}</Text>
-                      </View>
-                    </View>
 
-                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-                  </Pressable>
-                );
-              })}
-            </View>
-          ))
+                      <Ionicons name="chevron-forward" size={16} color="#D88AA8" />
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
         )}
       </ScrollView>
       <BottomNav />
@@ -213,157 +265,210 @@ export default function ScheduleBoardScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   content: {
     gap: spacing.lg,
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
     paddingBottom: spacing.xxxl,
   },
   header: {
-    minHeight: 50,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: spacing.md,
-  },
-  headerButton: {
-    width: 44,
-    height: 44,
-    borderRadius: radius.pill,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...shadows.card,
-  },
-  headerCopy: {
-    flex: 1,
-    minWidth: 0,
-    alignItems: 'center',
-  },
-  eyebrow: {
-    color: colors.primary,
-    fontFamily: fonts.bold,
-    fontSize: 10,
-    letterSpacing: 1,
   },
   title: {
-    color: colors.primaryDeep,
+    color: colors.primary,
     fontFamily: fonts.heading,
-    fontSize: 17,
-    textAlign: 'center',
+    fontSize: 27,
+    lineHeight: 33,
+    letterSpacing: -0.5,
   },
-  headerBalance: {
-    width: 44,
+  countBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
   },
-  subtitle: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
+  countBadgeText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
     fontSize: 12,
-    lineHeight: 18,
+    fontVariant: ['tabular-nums'],
   },
-  daySection: {
-    gap: spacing.sm,
+  dayStrip: {
+    gap: spacing.xs,
+    paddingVertical: 2,
   },
-  dayHeader: {
+  dayPill: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: radius.pill,
+    backgroundColor: '#FDF2F6',
+    borderWidth: 1,
+    borderColor: '#F5D6E3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayPillSelected: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  dayPillPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+  dayPillText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.semiBold,
+    fontSize: 12.5,
+  },
+  dayPillTextSelected: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+  },
+  dayGroups: {
+    gap: spacing.md,
+  },
+  groupedCard: {
+    borderRadius: 22,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#F6D5E2',
+    overflow: 'hidden',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  groupedHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 11,
+    backgroundColor: '#FDF0F5',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F6DCE7',
   },
-  dayLabel: {
-    color: colors.primaryDeep,
+  groupedHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  groupedHeaderTitle: {
+    color: colors.primaryDark,
     fontFamily: fonts.heading,
-    fontSize: 15,
+    fontSize: 14,
   },
-  dayLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: colors.border,
+  headerCountPill: {
+    minWidth: 24,
+    height: 22,
+    paddingHorizontal: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  dayCount: {
-    color: colors.textMuted,
-    fontFamily: fonts.semiBold,
+  headerCountText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
     fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
-  card: {
+  scheduleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    padding: spacing.md,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
     backgroundColor: colors.surface,
-    ...shadows.card,
   },
-  timeBlock: {
-    width: 52,
+  rowBorder: {
+    borderTopWidth: 1,
+    borderTopColor: '#F7E6EE',
+  },
+  rowPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+  timePill: {
+    width: 60,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: '#FCE4EE',
+    borderWidth: 1,
+    borderColor: '#F6C7DA',
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'center',
+    gap: 1,
   },
   timeStart: {
-    color: colors.primaryDeep,
+    color: colors.primary,
     fontFamily: fonts.heading,
-    fontSize: 15,
+    fontSize: 13.5,
+    fontVariant: ['tabular-nums'],
   },
   timeEnd: {
-    color: colors.textMuted,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
-  cardDivider: {
-    width: 1,
-    alignSelf: 'stretch',
-    backgroundColor: colors.border,
-  },
-  cardCopy: {
+  rowCopy: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 2,
   },
-  cardTitle: {
-    color: colors.text,
+  rowTitle: {
+    color: colors.ink,
     fontFamily: fonts.bold,
     fontSize: 14,
     lineHeight: 19,
   },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  metaText: {
-    flex: 1,
-    color: colors.textSecondary,
+  rowMeta: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 11,
+    fontSize: 12,
   },
   stateCard: {
     alignItems: 'center',
     gap: spacing.xs,
-    padding: spacing.xl,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+    borderRadius: 22,
+    backgroundColor: '#FAF6F8',
+  },
+  stateIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  stateIconCircleDanger: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
   },
   stateTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 15,
     textAlign: 'center',
   },
   stateText: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 12,
-    lineHeight: 18,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
-  },
-  pressed: {
-    opacity: 0.85,
   },
 });

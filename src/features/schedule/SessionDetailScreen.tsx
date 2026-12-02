@@ -19,7 +19,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import AttendanceDetailModal from '../../components/AttendanceDetailModal';
 import AttendanceLocationDetails from '../../components/AttendanceLocationDetails';
-import BottomNav from '../../components/BottomNav';
 import ConfirmationModal from '../../components/ConfirmationModal';
 import { SupportContactCard } from '../../components/DashboardWidgets';
 import StatusBadge from '../../components/StatusBadge';
@@ -342,7 +341,7 @@ export default function SessionDetailScreen() {
       router.back();
       return;
     }
-    router.replace('/schedule');
+    router.replace('/schedule/schedules');
   };
 
   const showActionResult = (
@@ -551,11 +550,11 @@ export default function SessionDetailScreen() {
     : isAssistant
       ? session?.status === 'terjadwal'
         ? attendanceWindowElapsed
-          ? 'Jadwal sesi ini sudah berakhir (WIB) dan tidak dapat dibuka.'
+          ? 'Sudah melewati jam presensi.'
           : 'Buka sesi saat praktikum dimulai.'
         : session?.status === 'dibuka'
           ? attendanceWindowElapsed
-            ? 'Waktu sesi sudah berakhir (WIB); sesi sedang ditutup otomatis.'
+            ? 'Sudah melewati jam presensi.'
             : 'Tutup sesi setelah praktikum selesai.'
           : 'Sesi ini sudah ditutup.'
       : !activePraktikanId
@@ -576,7 +575,9 @@ export default function SessionDetailScreen() {
             ? 'Presensi tersedia setelah asisten membuka sesi.'
             : session?.status === 'ditutup'
               ? 'Presensi tidak tersedia karena sesi sudah ditutup.'
-              : 'Pastikan detail sesi benar sebelum melakukan presensi.';
+              : attendanceWindowElapsed
+                ? 'Sudah melewati jam presensi.'
+                : 'Pastikan detail sesi benar sebelum melakukan presensi.';
   const actionConfirmation = pendingAction === 'open'
     ? {
       title: 'Buka sesi praktikum?',
@@ -1138,7 +1139,6 @@ export default function SessionDetailScreen() {
         onClose={() => setSelectedAttendance(null)}
         onCancel={canManageAttendance ? handleRequestCancel : undefined}
       />
-      <BottomNav />
     </SafeAreaView>
   );
 }

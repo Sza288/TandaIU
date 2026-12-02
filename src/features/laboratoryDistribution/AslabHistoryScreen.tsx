@@ -495,15 +495,26 @@ export default function AslabHistoryScreen() {
           const active = item.key === activeTab;
           return (
             <Pressable
-              key={item.key}
               accessibilityRole="tab"
-              accessibilityState={{ selected: active }}
-              onPress={() => setActiveTab(item.key)}
-              style={[styles.tabItem, active && styles.tabItemActive]}
+              accessibilityState={{ selected: activeTab === 'denda' }}
+              onPress={() => setActiveTab('denda')}
+              style={({ pressed }) => [
+                styles.folderTab,
+                activeTab === 'denda' && styles.folderTabActive,
+                pressed && activeTab !== 'denda' && styles.folderTabPressed,
+              ]}
             >
-              <Text style={[styles.tabText, active && styles.tabTextActive]}>
-                {item.label}
-              </Text>
+              <View style={styles.folderTabLabelRow}>
+                <Text style={[styles.folderTabText, activeTab === 'denda' && styles.folderTabTextActive]}>
+                  Keuangan Denda
+                </Text>
+                <View style={[styles.folderCountPill, activeTab === 'denda' && styles.folderCountPillActive]}>
+                  <Text style={[styles.folderCountText, activeTab === 'denda' && styles.folderCountTextActive]}>
+                    {financial.fines.length}
+                  </Text>
+                </View>
+              </View>
+              {activeTab === 'denda' ? <View style={styles.folderIndicator} /> : null}
             </Pressable>
           );
         })}
@@ -1115,16 +1126,25 @@ function AuditLogRow({ log, bordered }: { log: AuditLogEntry; bordered: boolean 
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  topBar: {
+  container: { flex: 1, backgroundColor: colors.surface },
+  content: {
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.lg,
+  },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.md,
-    paddingBottom: spacing.sm,
-    backgroundColor: colors.surface,
+    gap: spacing.md,
+  },
+  title: {
+    color: colors.primary,
+    fontFamily: fonts.heading,
+    fontSize: 27,
+    lineHeight: 33,
+    letterSpacing: -0.5,
   },
   topBarCopy: { gap: 1 },
   eyebrow: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 12 },
@@ -1205,8 +1225,17 @@ const styles = StyleSheet.create({
   summaryPanel: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: spacing.lg,
-    borderRadius: radius.lg,
+    justifyContent: 'center',
+  },
+  subFilterPillSelected: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+  },
+  subFilterPillPressed: { backgroundColor: colors.primarySofter },
+  subFilterText: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 12 },
+  subFilterTextSelected: { color: colors.textOnPrimary, fontFamily: fonts.bold },
+  groupedCard: {
+    borderRadius: 22,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.borderStrong,
@@ -1224,13 +1253,22 @@ const styles = StyleSheet.create({
   summaryValue: {
     color: colors.primary,
     fontFamily: fonts.heading,
-    fontSize: 22,
+    fontSize: 14,
     fontVariant: ['tabular-nums'],
   },
-  summaryCount: {
-    color: colors.text,
-    fontFamily: fonts.heading,
-    fontSize: 22,
+  headerCountPill: {
+    minWidth: 24,
+    height: 22,
+    paddingHorizontal: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerCountText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 11,
     fontVariant: ['tabular-nums'],
   },
   summarySub: { color: colors.textMuted, fontFamily: fonts.regular, fontSize: 12 },
@@ -1354,12 +1392,8 @@ const styles = StyleSheet.create({
   flatList: {
     borderRadius: radius.md,
     backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    overflow: 'hidden',
-    ...shadows.card,
   },
-  fineRow: {
+  sessionRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: spacing.md,
@@ -1369,7 +1403,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
-    padding: spacing.md,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: 14,
+    backgroundColor: colors.surface,
+  },
+  rowBorder: { borderTopWidth: 1, borderTopColor: '#F7E6EE' },
+  rowIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowBorder: { borderTopWidth: 1, borderTopColor: colors.border },
   fineCopy: { flex: 1, minWidth: 0, gap: 2 },
@@ -1379,12 +1424,16 @@ const styles = StyleSheet.create({
   fineOrder: { color: colors.primaryDark, fontFamily: fonts.semiBold, fontSize: 11, marginTop: 2 },
   fineRight: { alignItems: 'flex-end', gap: 5 },
   fineAmount: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 14,
+    color: colors.ink,
+    fontFamily: fonts.heading,
+    fontSize: 13.5,
     fontVariant: ['tabular-nums'],
   },
-  badge: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: radius.sm },
+  badge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+  },
   badgeText: { fontFamily: fonts.bold, fontSize: 11 },
   percentPill: {
     minWidth: 58,
@@ -1439,17 +1488,24 @@ const styles = StyleSheet.create({
   emptyCard: {
     padding: spacing.xl,
     gap: spacing.xs,
+    paddingHorizontal: spacing.xl,
+    paddingVertical: spacing.xxl,
+  },
+  emptyIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
     alignItems: 'center',
-    borderRadius: radius.md,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: 'center',
+    marginBottom: 4,
   },
   emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15, textAlign: 'center' },
   emptyBody: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
     lineHeight: 19,
   },

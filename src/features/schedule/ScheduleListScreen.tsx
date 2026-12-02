@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   ActivityIndicator,
   Pressable,
@@ -32,14 +32,33 @@ const STATUS_FILTERS: { value: ScheduleStatusFilter; label: string }[] = [
   { value: 'mendatang', label: 'Mendatang' },
 ];
 
+function parseStatusParam(raw: string | string[] | undefined): ScheduleStatusFilter {
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  if (value === 'dibuka' || value === 'terlewati' || value === 'mendatang' || value === 'semua') {
+    return value;
+  }
+  return 'semua';
+}
+
 export default function ScheduleListScreen() {
+  const params = useLocalSearchParams<{ status?: string | string[] }>();
+  const initialStatus = parseStatusParam(params.status);
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activeRole = profile?.role ?? null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
   const activePraktikanId = activeRole === 'praktikan' ? profile?.uid ?? null : null;
   const [query, setQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>('semua');
+  const [filterOverride, setFilterOverride] = useState<{
+    param: ScheduleStatusFilter;
+    value: ScheduleStatusFilter;
+  } | null>(null);
+  const statusFilter = filterOverride?.param === initialStatus
+    ? filterOverride.value
+    : initialStatus;
+  const setStatusFilter = (next: ScheduleStatusFilter) => {
+    setFilterOverride({ param: initialStatus, value: next });
+  };
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -108,6 +127,10 @@ export default function ScheduleListScreen() {
     }
     if (activeRole === 'praktikan') {
       router.replace('/praktikan');
+      return;
+    }
+    if (router.canGoBack()) {
+      router.back();
       return;
     }
     router.replace('/');
