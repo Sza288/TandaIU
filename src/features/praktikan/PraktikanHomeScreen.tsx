@@ -24,6 +24,7 @@ import { formatDateLong, formatTimeRange, getInitials } from '../../utils/format
 import { getAuthenticatedPraktikanIdentity } from './authenticatedIdentity';
 import { deriveOpenSessions } from './praktikan.utils';
 import NotificationStatusBanner from '../notification/NotificationStatusBanner';
+import { PAYMENT_ROUTES } from '../payment/paymentRoutes';
 
 export default function PraktikanHomeScreen() {
   const authSession = useAuthSession();
@@ -59,6 +60,8 @@ export default function PraktikanHomeScreen() {
   const handleOpenPermit = () => router.push('/praktikan/permit');
   const handleOpenReview = () => router.push('/praktikan/review');
   const handleOpenMaps = () => router.push('/maps');
+  const handleOpenFines = () => router.push(PAYMENT_ROUTES.fineList);
+  const handleOpenPaymentHistory = () => router.push(PAYMENT_ROUTES.paymentHistory);
   const handleOpenSession = (sessionId: string) => {
     router.push({ pathname: '/schedule/[id]', params: { id: sessionId } });
   };
@@ -125,6 +128,18 @@ export default function PraktikanHomeScreen() {
                   title="Riwayat"
                   caption="Lihat catatan kehadiranmu"
                   onPress={handleOpenHistory}
+                />
+                <QuickCard
+                  icon="receipt-outline"
+                  title="Tagihan"
+                  caption="Lihat dan bayar denda praktikum"
+                  onPress={handleOpenFines}
+                />
+                <QuickCard
+                  icon="card-outline"
+                  title="Riwayat Bayar"
+                  caption="Transaksi Midtrans dan statusnya"
+                  onPress={handleOpenPaymentHistory}
                 />
                 <QuickCard
                   icon="document-text-outline"

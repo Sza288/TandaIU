@@ -57,7 +57,8 @@ export default function ScheduleListScreen() {
   const enrolledSessions = sessions.filter(
     (session) => session.classId && enrolledClassIds.has(session.classId),
   );
-  const roleSessions = activeRole === 'asisten'
+  const isAssistantRole = activeRole === 'asisten' || activeRole === 'asprak';
+  const roleSessions = isAssistantRole
     ? sessions
     : activeRole === 'praktikan'
       ? enrolledSessions
@@ -81,7 +82,7 @@ export default function ScheduleListScreen() {
   const outstandingAttendanceCount = activeRole === 'praktikan' && activePraktikanId
     ? enrolledSessions.filter((session) => !attendedSessionIds.has(session.id)).length
     : 0;
-  const assistantScheduledCount = activeRole === 'asisten'
+  const assistantScheduledCount = isAssistantRole
     ? sessions.filter((session) => session.status === 'terjadwal').length
     : 0;
   const loading = sessionResult.loading
@@ -101,7 +102,7 @@ export default function ScheduleListScreen() {
       router.back();
       return;
     }
-    if (activeRole === 'asisten') {
+    if (isAssistantRole) {
       router.replace('/assistant');
       return;
     }
@@ -130,7 +131,13 @@ export default function ScheduleListScreen() {
           </Pressable>
           <View style={styles.headerCopy}>
             <Text style={styles.eyebrow}>
-              {activeRole === 'asisten' ? 'PERAN ASISTEN' : activeRole === 'praktikan' ? 'PERAN PRAKTIKAN' : 'JADWAL'}
+              {activeRole === 'asprak'
+                ? 'PERAN ASPRAK'
+                : activeRole === 'asisten'
+                  ? 'PERAN ASISTEN'
+                  : activeRole === 'praktikan'
+                    ? 'PERAN PRAKTIKAN'
+                    : 'JADWAL'}
             </Text>
             <Text style={styles.title}>Sesi Laboratorium</Text>
           </View>

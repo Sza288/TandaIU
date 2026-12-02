@@ -27,12 +27,11 @@ import { useAttendanceMonitoring } from '../../../hooks/useAttendanceMonitoring'
 import {
   attendanceServiceMode,
   cancelAttendance,
-  closeSession,
-  openSession,
   subscribeToSession,
   type AttendanceRecord,
 } from '../../../services/attendanceService';
 import { subscribeToScheduleRoster } from '../../../services/enrollmentService';
+import { closeSession, openSession } from '../../../services/sessionControlService';
 import { colors, fonts, radius, shadows, spacing } from '../../../theme';
 import type { PracticumSession } from '../../../types';
 import { formatDateLong, formatTimeRange } from '../../../utils/format';
@@ -330,6 +329,7 @@ export default function AssistantAttendanceDetailScreen() {
 
             <AttendanceSummary
               sessionId={session.id}
+              sessionStartsAt={session.startsAt}
               title="Rekap Presensi Realtime"
               emptyMessage="Belum ada praktikan yang presensi. Rekap akan diperbarui otomatis saat presensi masuk."
               onCancelAttendance={canManageAttendance

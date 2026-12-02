@@ -143,13 +143,11 @@ export function buildClassRecap({
 
       for (const session of orderedSessions) {
         const record = attendanceByKey.get(`${session.id}::${enrollment.praktikanId}`);
-        if (record) {
-          if (record.status === 'izin') {
-            if (record.excuseReason === 'sakit') sakit += 1;
-            else izin += 1;
-          } else {
-            hadir += 1;
-          }
+        if (record?.status === 'izin') {
+          if (record.excuseReason === 'sakit') sakit += 1;
+          else izin += 1;
+        } else if (record && record.status !== 'dibatalkan') {
+          hadir += 1;
         } else if (session.status === 'ditutup') {
           alpha += 1;
         } else {

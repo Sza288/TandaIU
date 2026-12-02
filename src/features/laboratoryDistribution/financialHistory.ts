@@ -195,10 +195,70 @@ export function filterFinancialHistory(
 export function subscribeToFinancialHistory(
   filter: FinancialHistoryFilter,
   onData: FinancialHistoryListener,
-  _onError?: FinancialHistoryErrorHandler,
+  onError?: FinancialHistoryErrorHandler,
 ): () => void {
-  // Mock contract: data dibangun lokal sampai adapter fines/payments nyata dari
-  // Nadia/Olivia tersedia.
-  onData(filterFinancialHistory(buildMockFinancialHistory(), filter));
-  return () => undefined;
+  let active = true;
+  let latestFines: FineSummary[] = [];
+  let latestPayments: PaymentResult[] = [];
+  const unsubs: (() => void)[] = [];
+
+  const emit = () => {
+    if (!active) return;
+    onData(
+      filterFinancialHistory(
+        { fines: latestFines, payments: latestPayments },
+        filter,
+      ),
+    );
+  };
+
+  void import('../../services/reportingService')
+    .then(({ subscribeToAllFines, subscribeToAllPayments }) => {
+      if (!active) return;
+      unsubs.push(
+        subscribeToAllFines(
+          (fines) => {
+            latestFines = fines.map((fine) => ({
+              fineId: fine.id,
+              uid: fine.uid,
+              sessionId: fine.sessionId,
+              attendanceId: fine.attendanceId,
+              amount: fine.amount,
+              currency: fine.currency,
+              status: fine.status,
+              createdAt: fine.createdAt,
+              reason: fine.reason ?? 'Denda keterlambatan praktikum',
+            }));
+            emit();
+          },
+          onError,
+        ),
+        subscribeToAllPayments(
+          (payments) => {
+            latestPayments = payments.map((payment) => ({
+              paymentId: payment.id,
+              fineId: payment.fineId,
+              uid: payment.uid,
+              sessionId: payment.sessionId,
+              amount: payment.amount,
+              currency: payment.currency,
+              status: payment.status,
+              updatedAt: payment.updatedAt,
+            }));
+            emit();
+          },
+          onError,
+        ),
+      );
+    })
+    .catch(() => {
+      if (active) {
+        onError?.('Gagal memuat layanan riwayat keuangan.');
+      }
+    });
+
+  return () => {
+    active = false;
+    unsubs.forEach((unsub) => unsub());
+  };
 }

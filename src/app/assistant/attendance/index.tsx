@@ -12,7 +12,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import ScreenHeader from '../../../components/ScreenHeader';
 import StatusBadge from '../../../components/StatusBadge';
-import { attendanceServiceMode, closeSession, subscribeToSessions } from '../../../services/attendanceService';
+import { attendanceServiceMode, subscribeToSessions } from '../../../services/attendanceService';
+import { closeSession } from '../../../services/sessionControlService';
 import { colors, fonts, radius, shadows, spacing } from '../../../theme';
 import type { PracticumSession } from '../../../types';
 import { formatDateLong, formatTimeRange } from '../../../utils/format';

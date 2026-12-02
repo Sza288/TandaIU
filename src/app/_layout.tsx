@@ -108,6 +108,22 @@ export default function RootLayout() {
               options={{ title: 'Detail Izin', headerShown: false }}
             />
             <Stack.Screen
+              name="praktikan/fines/index"
+              options={{ title: 'Tagihan Denda', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/fines/[fineId]"
+              options={{ title: 'Rincian Tagihan', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/payments/index"
+              options={{ title: 'Riwayat Pembayaran', headerShown: false }}
+            />
+            <Stack.Screen
+              name="praktikan/payments/[paymentId]"
+              options={{ title: 'Rincian Pembayaran', headerShown: false }}
+            />
+            <Stack.Screen
               name="assistant/reviews"
               options={{ title: 'Ulasan Praktikan', headerShown: false }}
             />

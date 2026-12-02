@@ -31,6 +31,8 @@
     "expo-system-ui": "~58.0.7",
     "expo-web-browser": "~58.1.0",
     "firebase": "^13.3.0",
+    "jspdf": "^4.2.1",
+    "jspdf-autotable": "^5.0.9",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
@@ -74,8 +76,12 @@
     "test:emulator:attendance": "set GCLOUD_PROJECT=demo-tandaiu-rules&& set FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099&& set FIRESTORE_EMULATOR_HOST=127.0.0.1:8080&& set FUNCTIONS_EMULATOR_HOST=127.0.0.1:5001&& node --test scripts/attendance-emulator.integration.test.cjs",
     "seed:emulator": "set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& node --env-file=.env.development.local scripts/seed-firebase-emulator.cjs",
     "start:emulator": "set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& expo start --go --lan",
-    "start:web:emulator": "set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& expo start --web --localhost",
-    "test:emulator:functional": "set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& node --env-file=.env.development.local --test scripts/firebase-emulator.functional.test.cjs"
+    "start:web:emulator": "set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& set EXPO_PUBLIC_BACKEND_BASE_URL=http://127.0.0.1:8787&& expo start --web --localhost",
+    "seed:emulator:fines": "set GCLOUD_PROJECT=demo-tandaiu-rules&& set FIRESTORE_EMULATOR_HOST=127.0.0.1:8080&& set FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099&& node scripts/seed-dummy-fines-emulator.cjs",
+    "test:emulator:functional": "set EXPO_PUBLIC_USE_FIREBASE_EMULATOR=true&& set EXPO_PUBLIC_FIREBASE_PROJECT_ID=demo-tandaiu-rules&& set EXPO_PUBLIC_FIREBASE_EMULATOR_HOST=127.0.0.1&& node --env-file=.env.development.local --test scripts/firebase-emulator.functional.test.cjs",
+    "worker:dev:emulator": "npm --prefix worker run dev:emulator",
+    "worker:test": "npm --prefix worker run typecheck && npm --prefix worker test",
+    "test:emulator:worker": "set GCLOUD_PROJECT=demo-tandaiu-rules&& set FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099&& set FIRESTORE_EMULATOR_HOST=127.0.0.1:8080&& set WORKER_BASE_URL=http://127.0.0.1:8787&& node --test scripts/worker-emulator.integration.test.cjs"
   },
   "private": true
 }

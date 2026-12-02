@@ -106,7 +106,13 @@ export default function ScheduleBoardScreen() {
           </Pressable>
           <View style={styles.headerCopy}>
             <Text style={styles.eyebrow}>
-              {role === 'asisten' ? 'PERAN ASISTEN' : role === 'praktikan' ? 'PERAN PRAKTIKAN' : 'JADWAL'}
+              {role === 'asprak'
+                ? 'PERAN ASPRAK'
+                : role === 'asisten'
+                  ? 'PERAN ASISTEN'
+                  : role === 'praktikan'
+                    ? 'PERAN PRAKTIKAN'
+                    : 'JADWAL'}
             </Text>
             <Text style={styles.title}>Jadwal Mingguan</Text>
           </View>

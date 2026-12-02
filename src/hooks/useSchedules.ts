@@ -1,7 +1,8 @@
-import { collection, onSnapshot, query, where } from "firebase/firestore";
+import { collection, documentId, onSnapshot, query, where } from "firebase/firestore";
 import { useEffect, useMemo, useState } from "react";
 import { useAuthSession } from "../features/auth/AuthSessionContext";
 import { db } from "../lib/firebase";
+import { useAsprakAccess } from "./useAsprakAccess";
 import { COLLECTIONS, type ScheduleDoc } from "../types/praktikum";
 
 export type SchedulesFilter = {
@@ -37,6 +38,14 @@ function mapLoadError(error: unknown): string {
   return "Terjadi kesalahan saat memuat data.";
 }
 
+function chunks<T>(items: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    result.push(items.slice(index, index + size));
+  }
+  return result;
+}
+
 export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
   const classId = filter?.classId;
   const classIdsKey = (filter?.classIds ?? []).join("|");
@@ -45,21 +54,25 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
     [classIdsKey],
   );
   const authSession = useAuthSession();
-  const assistant =
-    authSession?.status === "authenticated" &&
-    authSession.profile.role === "asisten"
-      ? authSession.profile
-      : null;
-  const praktikan =
-    authSession?.status === "authenticated" &&
-    authSession.profile.role === "praktikan"
-      ? authSession.profile
-      : null;
+  const profile = authSession?.status === "authenticated" ? authSession.profile : null;
+  const assistant = profile?.role === "asisten" ? profile : null;
+  const asprak = profile?.role === "asprak" ? profile : null;
+  const praktikan = profile?.role === "praktikan" ? profile : null;
+  const asprakScope = useAsprakAccess();
   const assistantUid = assistant?.uid ?? "";
   const praktikanUid = praktikan?.uid ?? "";
+  const asprakUid = asprak?.uid ?? "";
+  const asprakClassIds = useMemo(
+    () => (asprakUid ? asprakScope.classIds : []),
+    [asprakScope.classIds, asprakUid],
+  );
+  const asprakScheduleIds = useMemo(
+    () => (asprakUid ? asprakScope.scheduleIds : []),
+    [asprakScope.scheduleIds, asprakUid],
+  );
   const assistantSemesterParity = assistant?.assistantSemesterParity;
   const assignmentMissing = Boolean(assistant && !assistantSemesterParity);
-  const filterKey = `${classId ?? ""}::${assistantUid}::${assistantSemesterParity ?? ""}::${praktikanUid}::${classIdsKey}`;
+  const filterKey = `${classId ?? ""}::${assistantUid}::${assistantSemesterParity ?? ""}::${praktikanUid}::${asprakUid}::${classIdsKey}::${asprakClassIds.join("|")}::${asprakScheduleIds.join("|")}`;
 
   const [data, setData] = useState<ScheduleDoc[]>([]);
   const [errorState, setErrorState] = useState<string | null>(null);
@@ -72,41 +85,84 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
 
   /** Praktikan tanpa kelas terdaftar tidak punya query yang sah menurut Rules. */
   const noQueryPossible = Boolean(
-    praktikanUid && !assistantUid && allowedClassIds.length === 0,
+    (praktikanUid && !assistantUid && allowedClassIds.length === 0)
+    || (asprakUid && !classId && asprakClassIds.length === 0 && asprakScheduleIds.length === 0),
   );
-  const loading =
-    !assignmentMissing && !noQueryPossible && resolvedKey !== filterKey;
+  const canQuery = Boolean(
+    !assignmentMissing
+    && !noQueryPossible
+    && (assistantUid || asprakUid || praktikanUid || classId),
+  );
+  const loading = canQuery && resolvedKey !== filterKey;
   const error = assignmentMissing
     ? "Penugasan semester akun Asprak belum dikonfigurasi."
-    : resolvedKey === filterKey
-      ? errorState
-      : null;
+    : asprakScope.error
+      ? asprakScope.error
+      : resolvedKey === filterKey
+        ? errorState
+        : null;
 
   useEffect(() => {
-    if (assignmentMissing) return undefined;
-    if (noQueryPossible) return undefined;
+    if (!canQuery) return undefined;
 
-    const constraints = [];
+    const queries = [];
     if (assistantUid) {
-      constraints.push(where("assistantUid", "==", assistantUid));
-      constraints.push(where("semesterParity", "==", assistantSemesterParity));
+      const constraints = [
+        where("assistantUid", "==", assistantUid),
+        where("semesterParity", "==", assistantSemesterParity),
+      ];
       if (classId) constraints.push(where("classId", "==", classId));
+      queries.push(query(collection(db, COLLECTIONS.schedules), ...constraints));
+    } else if (asprakUid) {
+      if (classId) {
+        queries.push(query(
+          collection(db, COLLECTIONS.schedules),
+          where("classId", "==", classId),
+        ));
+      } else {
+        chunks(asprakClassIds, IN_QUERY_LIMIT).forEach((ids) => {
+          queries.push(query(
+            collection(db, COLLECTIONS.schedules),
+            where("classId", "in", ids),
+          ));
+        });
+        chunks(asprakScheduleIds, IN_QUERY_LIMIT).forEach((ids) => {
+          queries.push(query(
+            collection(db, COLLECTIONS.schedules),
+            where(documentId(), "in", ids),
+          ));
+        });
+      }
     } else if (praktikanUid) {
-      constraints.push(where("classId", "in", allowedClassIds));
+      queries.push(query(
+        collection(db, COLLECTIONS.schedules),
+        where("classId", "in", allowedClassIds),
+      ));
     } else if (classId) {
-      constraints.push(where("classId", "==", classId));
+      queries.push(query(
+        collection(db, COLLECTIONS.schedules),
+        where("classId", "==", classId),
+      ));
     }
 
-    const unsubscribe = onSnapshot(
-      query(collection(db, COLLECTIONS.schedules), ...constraints),
+    if (queries.length === 0) {
+      return undefined;
+    }
+
+    const current = new Map<string, ScheduleDoc>();
+    const unsubscribers = queries.map((scheduleQuery) => onSnapshot(
+      scheduleQuery,
       (snapshot) => {
-        const nextData = snapshot.docs
-          .map((document) => ({
+        snapshot.docs.forEach((document) => {
+          current.set(document.id, {
             id: document.id,
             ...(document.data() as Omit<ScheduleDoc, "id">),
-          }))
-          .filter((item) => !classId || item.classId === classId);
-
+          });
+        });
+        const nextData = [...current.values()]
+          .filter((item) => !classId || item.classId === classId)
+          .filter((item) => !asprakUid || !asprakScheduleIds.length
+            || asprakScheduleIds.includes(item.id));
         setData(nextData);
         setErrorState(null);
         setResolvedKey(filterKey);
@@ -115,19 +171,25 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
         setErrorState(mapLoadError(snapshotError));
         setResolvedKey(filterKey);
       },
-    );
+    ));
 
-    return unsubscribe;
+    return () => unsubscribers.forEach((unsubscribe) => unsubscribe());
   }, [
     allowedClassIds,
-    assignmentMissing,
+    asprakClassIds,
+    asprakScheduleIds,
+    asprakUid,
     assistantUid,
     assistantSemesterParity,
+    canQuery,
     classId,
     filterKey,
-    noQueryPossible,
     praktikanUid,
   ]);
 
-  return { data: assignmentMissing ? [] : data, loading, error };
+  return {
+    data: canQuery && resolvedKey === filterKey ? data : [],
+    loading,
+    error,
+  };
 }
