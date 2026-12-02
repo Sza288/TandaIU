@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams, type Href } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Pressable,
@@ -16,7 +16,7 @@ import {
   isAsprakAuthorizedForSession,
   resolveAttendanceRosterSubscription,
 } from '../../../features/assistant/attendanceMonitoring';
-import { getMockFineSummaryForSession } from '../../../features/assistant/fineDetail';
+import { selectSessionFineSummary } from '../../../features/assistant/fineDetail';
 import FineDetailPanel from '../../../features/assistant/FineDetailPanel';
 import SessionAttendanceMonitor from '../../../features/assistant/SessionAttendanceMonitor';
 import AttendanceSummary from '../../../components/AttendanceSummary';
@@ -33,6 +33,7 @@ import {
 import { subscribeToScheduleRoster } from '../../../services/enrollmentService';
 import { closeSession, openSession } from '../../../services/sessionControlService';
 import { colors, fonts, radius, shadows, spacing } from '../../../theme';
+import type { Fine } from '../../../features/payment/payment.types';
 import type { PracticumSession } from '../../../types';
 import { formatDateLong, formatTimeRange } from '../../../utils/format';
 
@@ -64,6 +65,9 @@ export default function AssistantAttendanceDetailScreen() {
   const [cancelRecord, setCancelRecord] = useState<AttendanceRecord | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancellingAttendanceId, setCancellingAttendanceId] = useState<string | null>(null);
+  const [sessionFines, setSessionFines] = useState<Fine[]>([]);
+  const [finesLoading, setFinesLoading] = useState(false);
+  const [finesError, setFinesError] = useState<string | null>(null);
   const canManageAttendance = isAsprakAuthorizedForSession(profile, session);
   const monitoring = useAttendanceMonitoring({
     sessionId: session?.id ?? sessionId ?? null,
@@ -72,10 +76,13 @@ export default function AssistantAttendanceDetailScreen() {
     subscribeToRoster: rosterSubscription,
   });
 
-  const finePreview = getMockFineSummaryForSession(session?.id ?? sessionId ?? '');
-  const fineParticipant = monitoring.items.find(
-    (item) => item.praktikanId === finePreview?.uid,
+  const finePreview = useMemo(
+    () => selectSessionFineSummary(sessionFines),
+    [sessionFines],
   );
+  const fineParticipant = finePreview
+    ? monitoring.items.find((item) => item.praktikanId === finePreview.uid)
+    : undefined;
 
   useEffect(() => {
     if (!sessionId) return;
@@ -99,6 +106,52 @@ export default function AssistantAttendanceDetailScreen() {
     return () => {
       active = false;
       unsubscribe();
+    };
+  }, [sessionId, reloadKey]);
+
+  // S4-UI-18: baca dokumen `fines` sesi ini secara read-only (tanpa koleksi `payments`).
+  useEffect(() => {
+    if (attendanceServiceMode !== 'firestore' || !sessionId) return undefined;
+
+    let active = true;
+    let unsub: (() => void) | null = null;
+
+    void import('../../../services/paymentService')
+      .then(({ subscribeToSessionFines }) => {
+        if (!active) return;
+        setSessionFines([]);
+        setFinesLoading(true);
+        setFinesError(null);
+        unsub = subscribeToSessionFines(
+          sessionId,
+          (fines) => {
+            if (!active) return;
+            setSessionFines(fines);
+            setFinesLoading(false);
+            setFinesError(null);
+          },
+          (message) => {
+            if (!active) return;
+            setSessionFines([]);
+            setFinesLoading(false);
+            setFinesError(message);
+          },
+        );
+      })
+      .catch((importError: unknown) => {
+        if (!active) return;
+        setSessionFines([]);
+        setFinesLoading(false);
+        setFinesError(
+          importError instanceof Error
+            ? importError.message
+            : 'Detail tagihan tidak dapat dimuat.',
+        );
+      });
+
+    return () => {
+      active = false;
+      unsub?.();
     };
   }, [sessionId, reloadKey]);
 
@@ -317,7 +370,6 @@ export default function AssistantAttendanceDetailScreen() {
                 : undefined}
             />
 
-            {/* TODO Fase 2: ganti fixture mock FineSummary dengan subscription tagihan nyata (Olivia). */}
             <FineDetailPanel
               sessionId={session.id}
               sessionLabel={`Kelas ${session.className} · ${session.practicumName}`}
@@ -325,6 +377,8 @@ export default function AssistantAttendanceDetailScreen() {
               fine={finePreview}
               lateStatus={fineParticipant?.attendance?.lateStatus}
               graceDeadlineAt={fineParticipant?.attendance?.graceDeadlineAt}
+              loading={finesLoading}
+              error={finesError}
             />
 
             <AttendanceSummary

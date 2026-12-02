@@ -1,11 +1,36 @@
 import { colors } from '../../theme';
+import type { Fine } from '../payment/payment.types';
 import {
   FINE_STATUS_TONES,
   formatFineAmount,
   getFineStatusPresentation,
-  getMockFineSummaryForSession,
-  MOCK_FINE_SUMMARIES,
+  selectSessionFineSummary,
+  toFineSummary,
 } from './fineDetail';
+
+const paidFine: Fine = {
+  id: 'ses-01_uid-456',
+  uid: 'uid-456',
+  sessionId: 'ses-01',
+  attendanceId: 'ses-01_uid-456',
+  amount: 30000,
+  currency: 'IDR',
+  status: 'paid',
+  createdAt: '2026-12-01T08:21:00.000Z',
+  reason: 'Keterlambatan presensi praktikum',
+};
+
+const unpaidFine: Fine = {
+  id: 'ses-01_uid-123',
+  uid: 'uid-123',
+  sessionId: 'ses-01',
+  attendanceId: 'ses-01_uid-123',
+  amount: 25000,
+  currency: 'IDR',
+  status: 'unpaid',
+  createdAt: '2026-12-01T08:20:00.000Z',
+  reason: 'Keterlambatan presensi praktikum',
+};
 
 describe('getFineStatusPresentation', () => {
   it.each([
@@ -61,20 +86,42 @@ describe('formatFineAmount', () => {
   );
 });
 
-describe('mock FineSummary', () => {
-  it('hanya berisi fixture IDR integer', () => {
-    expect(MOCK_FINE_SUMMARIES.length).toBeGreaterThan(0);
-    for (const fine of MOCK_FINE_SUMMARIES) {
-      expect(Number.isSafeInteger(fine.amount)).toBe(true);
-      expect(fine.currency).toBe('IDR');
-      expect(['unpaid', 'pending', 'paid', 'failed', 'cancelled']).toContain(fine.status);
-    }
+describe('toFineSummary', () => {
+  it('memetakan dokumen Fine ke kontrak FineSummary tanpa mengubah nominal/status', () => {
+    expect(toFineSummary(unpaidFine)).toEqual({
+      fineId: 'ses-01_uid-123',
+      uid: 'uid-123',
+      sessionId: 'ses-01',
+      attendanceId: 'ses-01_uid-123',
+      amount: 25000,
+      currency: 'IDR',
+      status: 'unpaid',
+      createdAt: '2026-12-01T08:20:00.000Z',
+      reason: 'Keterlambatan presensi praktikum',
+    });
   });
 
-  it('mengambil fixture berdasarkan sesi dan uid', () => {
-    expect(getMockFineSummaryForSession('ses-01')?.uid).toBe('uid-123');
-    expect(getMockFineSummaryForSession('ses-01', 'uid-456')?.status).toBe('paid');
-    expect(getMockFineSummaryForSession('ses-02')).toBeNull();
-    expect(getMockFineSummaryForSession('')).toBeNull();
+  it('mengosongkan alasan bila dokumen tidak menyimpannya', () => {
+    expect(toFineSummary({ ...unpaidFine, reason: undefined }).reason).toBe('');
+    expect(toFineSummary({ ...unpaidFine, reason: '  ' }).reason).toBe('');
+  });
+});
+
+describe('selectSessionFineSummary', () => {
+  it('mengembalikan null saat sesi belum memiliki tagihan', () => {
+    expect(selectSessionFineSummary([])).toBeNull();
+  });
+
+  it('memprioritaskan tagihan yang masih perlu ditindaklanjuti', () => {
+    expect(selectSessionFineSummary([paidFine, unpaidFine])?.fineId).toBe(unpaidFine.id);
+  });
+
+  it('memilih tagihan terbaru bila prioritas status sama', () => {
+    const newerUnpaid: Fine = {
+      ...unpaidFine,
+      id: 'ses-01_uid-789',
+      createdAt: '2026-12-02T08:20:00.000Z',
+    };
+    expect(selectSessionFineSummary([unpaidFine, newerUnpaid])?.fineId).toBe(newerUnpaid.id);
   });
 });

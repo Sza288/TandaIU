@@ -1,5 +1,6 @@
 import { colors } from '../../theme';
 import type { FineStatus, FineSummary } from '../../types';
+import type { Fine } from '../payment/payment.types';
 
 export type FineStatusTone = 'warning' | 'primary' | 'success' | 'danger' | 'neutral';
 
@@ -35,41 +36,43 @@ export function formatFineAmount(amount: unknown): string | null {
   return `Rp${amount.toLocaleString('id-ID')}`;
 }
 
-export const MOCK_FINE_SUMMARIES: readonly FineSummary[] = [
-  {
-    fineId: 'ses-01_uid-123',
-    uid: 'uid-123',
-    sessionId: 'ses-01',
-    attendanceId: 'ses-01_uid-123',
-    amount: 25000,
-    currency: 'IDR',
-    status: 'unpaid',
-    createdAt: '2026-12-01T08:20:00.000Z',
-    reason: 'Keterlambatan presensi praktikum',
-  },
-  {
-    fineId: 'ses-01_uid-456',
-    uid: 'uid-456',
-    sessionId: 'ses-01',
-    attendanceId: 'ses-01_uid-456',
-    amount: 30000,
-    currency: 'IDR',
-    status: 'paid',
-    createdAt: '2026-12-01T08:21:00.000Z',
-    reason: 'Keterlambatan presensi praktikum',
-  },
-];
+const FINE_PRIORITY: Record<FineStatus, number> = {
+  unpaid: 0,
+  pending: 1,
+  failed: 2,
+  paid: 3,
+  cancelled: 4,
+};
 
-export function getMockFineSummaryForSession(
-  sessionId: string | null | undefined,
-  uid?: string | null,
-): FineSummary | null {
-  const normalizedSessionId = sessionId?.trim() ?? '';
-  if (!normalizedSessionId) return null;
-  const normalizedUid = uid?.trim() ?? '';
-  return MOCK_FINE_SUMMARIES.find(
-    (fine) =>
-      fine.sessionId === normalizedSessionId &&
-      (!normalizedUid || fine.uid === normalizedUid),
-  ) ?? null;
+/**
+ * Memetakan dokumen `fines` Firestore (dibaca read-only) ke kontrak `FineSummary`
+ * yang dipakai panel detail tagihan (S4-UI-18). Tidak ada nominal/status yang
+ * dihitung ulang di frontend.
+ */
+export function toFineSummary(fine: Fine): FineSummary {
+  return {
+    fineId: fine.id,
+    uid: fine.uid,
+    sessionId: fine.sessionId,
+    attendanceId: fine.attendanceId,
+    amount: fine.amount,
+    currency: fine.currency,
+    status: fine.status,
+    createdAt: fine.createdAt,
+    reason: fine.reason?.trim() ?? '',
+  };
+}
+
+/**
+ * Memilih satu tagihan representatif untuk panel ringkas sesi: prioritaskan
+ * tagihan yang masih perlu ditindaklanjuti, lalu yang paling baru.
+ */
+export function selectSessionFineSummary(fines: readonly Fine[]): FineSummary | null {
+  if (fines.length === 0) return null;
+  const [primary] = [...fines].sort((a, b) => {
+    const priorityDiff = FINE_PRIORITY[a.status] - FINE_PRIORITY[b.status];
+    if (priorityDiff !== 0) return priorityDiff;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+  return toFineSummary(primary);
 }
