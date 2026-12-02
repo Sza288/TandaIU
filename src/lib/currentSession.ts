@@ -5,7 +5,7 @@ export interface CurrentUser {
   uid: string;
   name: string;
   email: string;
-  role: 'asisten' | 'praktikan';
+  role: 'asisten' | 'asprak' | 'praktikan';
   studentCode?: string;
 }
 

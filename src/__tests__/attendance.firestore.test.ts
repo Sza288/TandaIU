@@ -48,6 +48,13 @@ const assistant: CurrentUser = {
   role: 'asisten',
 };
 
+const asprak: CurrentUser = {
+  uid: 'asprak-1',
+  name: 'Asprak Satu',
+  email: 'asprak@example.test',
+  role: 'asprak',
+};
+
 const fixedNow = new Date('2026-11-15T10:15:00+07:00');
 
 const mockedCollection = jest.mocked(collection);
@@ -74,8 +81,9 @@ function snapshot(data: Record<string, unknown> | null, id = '') {
   };
 }
 
-function profileSnapshot(role: 'praktikan' | 'asisten' = 'praktikan') {
-  return snapshot({ name: 'User Satu Profil', role }, role === 'praktikan' ? 'u1' : 'asst-1');
+function profileSnapshot(role: 'praktikan' | 'asisten' | 'asprak' = 'praktikan') {
+  const uid = role === 'praktikan' ? 'u1' : role === 'asprak' ? 'asprak-1' : 'asst-1';
+  return snapshot({ name: 'User Satu Profil', role }, uid);
 }
 
 function sessionSnapshot(status: string = 'dibuka', overrides: Record<string, unknown> = {}) {
@@ -312,6 +320,58 @@ describe('attendanceService (Firestore mode)', () => {
         cancelledBy: 'asst-1',
         cancelReason: 'duplikat',
       }),
+    );
+  });
+
+  it('allows an asprak to cancel a present attendance', async () => {
+    const transaction = useTransaction([
+      profileSnapshot('asprak'),
+      sessionSnapshot('dibuka', { assistantUid: 'asprak-1' }),
+      snapshot({ sessionId: 's5', status: 'hadir' }, 's5_u1'),
+    ]);
+
+    await expect(makeService(asprak).cancelAttendance('s5', 's5_u1', 'duplikat'))
+      .resolves.toEqual({ ok: true });
+    expect(transaction.update).toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'attendances/s5_u1' }),
+      expect.objectContaining({
+        status: 'dibatalkan',
+        cancelledBy: 'asprak-1',
+        cancelReason: 'duplikat',
+      }),
+    );
+  });
+
+  it('rejects attendance cancellation from a praktikan', async () => {
+    const transaction = useTransaction([
+      profileSnapshot('praktikan'),
+      sessionSnapshot(),
+      snapshot({ sessionId: 's5', status: 'hadir' }, 's5_u1'),
+    ]);
+
+    await expect(makeService(user).cancelAttendance('s5', 's5_u1', 'duplikat'))
+      .resolves.toEqual({
+        ok: false,
+        reason: 'Hanya asisten atau asprak yang dapat membatalkan presensi.',
+      });
+    expect(transaction.update).not.toHaveBeenCalled();
+  });
+
+  it('maps classId and scheduleId from a session snapshot', () => {
+    const service = makeService();
+    const onData = jest.fn();
+    let emit: ((snapshot: unknown) => void) | undefined;
+
+    mockedOnSnapshot.mockImplementationOnce((_reference, next) => {
+      emit = next as (snapshot: unknown) => void;
+      return jest.fn();
+    });
+
+    service.subscribeToSession('s5', onData);
+    emit?.(sessionSnapshot('dibuka', { scheduleId: 'sch-1' }));
+
+    expect(onData).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 's5', classId: 'class-1', scheduleId: 'sch-1' }),
     );
   });
 

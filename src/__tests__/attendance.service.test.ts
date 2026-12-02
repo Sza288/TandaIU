@@ -30,6 +30,13 @@ const budi: CurrentUser = {
   studentCode: '24060124120002',
 };
 
+const asprak: CurrentUser = {
+  uid: 'asprak-1',
+  name: 'Asprak Satu',
+  email: 'asprak@example.test',
+  role: 'asprak',
+};
+
 const fixedNow = new Date('2026-11-15T09:30:00+07:00');
 
 function makeService(currentUser: CurrentUser | null = budi) {
@@ -261,6 +268,31 @@ describe('attendanceService (mock mode)', () => {
     await service.checkIn('s5', budi);
 
     expect(snapshots).toHaveLength(1);
+  });
+
+  it('lets an asprak cancel a present attendance in mock mode', async () => {
+    let currentUser: CurrentUser = budi;
+    const service = createAttendanceService({
+      mode: 'mock',
+      getCurrentUser: () => currentUser,
+      now: () => fixedNow,
+    });
+
+    await expect(service.checkIn('s5', budi)).resolves.toEqual({ ok: true });
+    currentUser = asprak;
+
+    await expect(service.cancelAttendance('s5', 's5_p2', 'duplikat'))
+      .resolves.toEqual({ ok: true });
+  });
+
+  it('rejects mock-mode attendance cancellation from a praktikan', async () => {
+    const service = makeService(budi);
+
+    await expect(service.checkIn('s5', budi)).resolves.toEqual({ ok: true });
+    await expect(service.cancelAttendance('s5', 's5_p2', 'duplikat')).resolves.toEqual({
+      ok: false,
+      reason: 'Hanya asisten atau asprak yang dapat membatalkan presensi.',
+    });
   });
 
   it('notifies session and session-list listeners after open/close', async () => {
