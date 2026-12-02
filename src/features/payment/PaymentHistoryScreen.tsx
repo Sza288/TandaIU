@@ -3,35 +3,68 @@ import { router, useLocalSearchParams, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  type GestureResponderEvent,
+  Platform,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import DashboardHeroCard from '../../components/DashboardHeroCard';
 import ScreenHeader from '../../components/ScreenHeader';
 import { useFines, usePayments } from '../../hooks/useFines';
 import { usePendingPaymentSync } from '../../hooks/usePendingPaymentSync';
 import { useSessions } from '../../hooks/useSessions';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { formatDateTime } from '../../utils/format';
-import { FineStatusBadge, PaymentStatusBadge } from './PaymentBadges';
+import { PaymentStatusBadge } from './PaymentBadges';
 import {
   PAYMENT_STATUSES,
-  PAYMENT_STATUS_LABELS,
   type PaymentStatus,
 } from './payment.types';
 import { PAYMENT_ROUTES, paymentDetailHref } from './paymentRoutes';
-import { formatRupiah, paymentStatusHint } from './payment.utils';
+import { formatRupiah } from './payment.utils';
 
 type FilterKey = 'all' | PaymentStatus;
 
+const SHORT_PAYMENT_FILTER_LABELS: Record<PaymentStatus, string> = {
+  success: 'Berhasil',
+  pending: 'Menunggu',
+  failed: 'Gagal',
+  expired: 'Kedaluwarsa',
+  cancelled: 'Batal',
+};
+
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'Semua' },
-  ...PAYMENT_STATUSES.map((status) => ({ key: status, label: PAYMENT_STATUS_LABELS[status] })),
+  { key: 'success', label: SHORT_PAYMENT_FILTER_LABELS.success },
+  { key: 'pending', label: SHORT_PAYMENT_FILTER_LABELS.pending },
+  { key: 'failed', label: SHORT_PAYMENT_FILTER_LABELS.failed },
+  { key: 'expired', label: SHORT_PAYMENT_FILTER_LABELS.expired },
+  { key: 'cancelled', label: SHORT_PAYMENT_FILTER_LABELS.cancelled },
 ];
+
+function truncateOrderMiddle(value: string): string {
+  if (value.length <= 22) return value;
+  return `${value.slice(0, 11)}...${value.slice(-8)}`;
+}
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  Alert.alert('Kode Order', text);
+  return true;
+}
 
 export default function PaymentHistoryScreen() {
   const params = useLocalSearchParams<{ paymentId?: string | string[] }>();
@@ -42,15 +75,12 @@ export default function PaymentHistoryScreen() {
   const fines = useFines();
   const sessionResult = useSessions();
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const { syncNow } = usePendingPaymentSync(payments.data);
 
   const sessionById = useMemo(
     () => new Map(sessionResult.data.map((session) => [session.id, session])),
     [sessionResult.data],
-  );
-  const fineById = useMemo(
-    () => new Map(fines.data.map((fine) => [fine.id, fine])),
-    [fines.data],
   );
 
   const counts = useMemo(() => {
@@ -72,10 +102,7 @@ export default function PaymentHistoryScreen() {
       .reduce((total, payment) => total + payment.amount, 0),
     [payments.data],
   );
-  const pendingCount = useMemo(
-    () => payments.data.filter((payment) => payment.status === 'pending').length,
-    [payments.data],
-  );
+  const failedTotalCount = (counts.failed ?? 0) + (counts.expired ?? 0);
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -83,6 +110,21 @@ export default function PaymentHistoryScreen() {
       return;
     }
     router.replace('/praktikan');
+  };
+
+  const handleCopyOrder = async (
+    event: GestureResponderEvent,
+    paymentId: string,
+    orderCode: string,
+  ) => {
+    event.stopPropagation();
+    const ok = await copyTextToClipboard(orderCode);
+    if (ok) {
+      setCopiedId(paymentId);
+      setTimeout(() => {
+        setCopiedId((current) => (current === paymentId ? null : current));
+      }, 1800);
+    }
   };
 
   const loading = payments.loading && payments.data.length === 0;
@@ -113,31 +155,39 @@ export default function PaymentHistoryScreen() {
           />
         )}
       >
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryTop}>
-            <View style={styles.summaryIcon}>
-              <Ionicons name="card-outline" size={24} color={colors.primary} />
-            </View>
-            <View style={styles.summaryCopy}>
-              <Text style={styles.summaryLabel}>Total pembayaran berhasil</Text>
-              <Text style={styles.summaryAmount}>{formatRupiah(successTotal)}</Text>
-              <Text style={styles.summaryMeta}>
-                {payments.data.length} transaksi
-                {pendingCount > 0 ? ` · ${pendingCount} menunggu` : ''}
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            style={styles.summaryNavButton}
-            onPress={() => router.replace(PAYMENT_ROUTES.fineList as Href)}
-            activeOpacity={0.85}
-            accessibilityRole="button"
+        <View style={styles.heroBlock}>
+          <DashboardHeroCard
+            eyebrow="Total pembayaran berhasil"
+            primaryValue={formatRupiah(successTotal)}
+            icon="card-outline"
+            stats={[
+              {
+                label: 'Berhasil',
+                value: String(counts.success ?? 0),
+                icon: 'checkmark-circle-outline',
+              },
+              {
+                label: 'Menunggu',
+                value: String(counts.pending ?? 0),
+                icon: 'time-outline',
+              },
+              {
+                label: 'Gagal',
+                value: String(failedTotalCount),
+                icon: 'close-circle-outline',
+              },
+            ]}
+          />
+
+          <Pressable
+            accessibilityRole="link"
             accessibilityLabel="Buka daftar tagihan denda"
+            onPress={() => router.replace(PAYMENT_ROUTES.fineList as Href)}
+            style={({ pressed }) => [styles.crossLinkRow, pressed && styles.pressed]}
           >
-            <Ionicons name="receipt-outline" size={16} color={colors.primaryDark} />
-            <Text style={styles.summaryNavText}>Lihat Daftar Tagihan</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.primaryDark} />
-          </TouchableOpacity>
+            <Text style={styles.crossLinkText}>Lihat Daftar Tagihan</Text>
+            <Ionicons name="chevron-forward" size={15} color={colors.primaryDark} />
+          </Pressable>
         </View>
 
         {payments.fromCache ? (
@@ -153,44 +203,50 @@ export default function PaymentHistoryScreen() {
           <View style={styles.errorBanner}>
             <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
             <Text style={styles.errorBannerText}>{payments.error}</Text>
-            <TouchableOpacity
+            <Pressable
               onPress={payments.retry}
               accessibilityRole="button"
               accessibilityLabel="Coba muat ulang riwayat pembayaran"
               style={styles.bannerAction}
             >
               <Text style={styles.bannerActionText}>Coba Lagi</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         ) : null}
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
+          contentContainerStyle={styles.folderTabRow}
           accessibilityLabel="Filter status pembayaran"
         >
           {FILTERS.map((item) => {
             const active = item.key === filter;
             return (
-              <TouchableOpacity
+              <Pressable
                 key={item.key}
-                style={[styles.filterChip, active && styles.filterChipActive]}
-                onPress={() => setFilter(item.key)}
-                activeOpacity={0.85}
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`Filter ${item.label}`}
+                onPress={() => setFilter(item.key)}
+                style={({ pressed }) => [
+                  styles.folderTab,
+                  active && styles.folderTabActive,
+                  pressed && !active && styles.folderTabPressed,
+                ]}
               >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                  {item.label}
-                </Text>
-                <View style={[styles.filterCount, active && styles.filterCountActive]}>
-                  <Text style={[styles.filterCountText, active && styles.filterCountTextActive]}>
-                    {counts[item.key] ?? 0}
+                <View style={styles.folderTabLabelRow}>
+                  <Text style={[styles.folderTabText, active && styles.folderTabTextActive]}>
+                    {item.label}
                   </Text>
+                  <View style={[styles.folderCountPill, active && styles.folderCountPillActive]}>
+                    <Text style={[styles.folderCountText, active && styles.folderCountTextActive]}>
+                      {counts[item.key] ?? 0}
+                    </Text>
+                  </View>
                 </View>
-              </TouchableOpacity>
+                {active ? <View style={styles.folderIndicator} /> : null}
+              </Pressable>
             );
           })}
         </ScrollView>
@@ -208,14 +264,13 @@ export default function PaymentHistoryScreen() {
             </View>
             <Text style={styles.stateTitle}>Riwayat tidak dapat dimuat</Text>
             <Text style={styles.stateCopy}>{payments.error}</Text>
-            <TouchableOpacity
-              style={styles.primaryAction}
+            <Pressable
+              style={({ pressed }) => [styles.primaryAction, pressed && styles.pressed]}
               onPress={payments.retry}
-              activeOpacity={0.85}
               accessibilityRole="button"
             >
               <Text style={styles.primaryActionText}>Coba Lagi</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         ) : visiblePayments.length === 0 ? (
           <View style={styles.stateCard}>
@@ -223,7 +278,9 @@ export default function PaymentHistoryScreen() {
               <Ionicons name="card-outline" size={26} color={colors.primary} />
             </View>
             <Text style={styles.stateTitle}>
-              {filter === 'all' ? 'Belum ada transaksi pembayaran' : 'Tidak ada transaksi pada filter ini'}
+              {filter === 'all'
+                ? 'Belum ada transaksi pembayaran'
+                : 'Tidak ada transaksi pada filter ini'}
             </Text>
             <Text style={styles.stateCopy}>
               Riwayat pembayaran tagihan denda akan tersimpan di sini setelah kamu memulai transaksi.
@@ -233,16 +290,21 @@ export default function PaymentHistoryScreen() {
           <View style={styles.list}>
             {visiblePayments.map((payment) => {
               const session = sessionById.get(payment.sessionId);
-              const fine = fineById.get(payment.fineId);
               const selected = payment.id === selectedPaymentId;
+              const orderCode = payment.gatewayOrderId || payment.id;
+              const isCopied = copiedId === payment.id;
+
               return (
-                <TouchableOpacity
+                <Pressable
                   key={payment.id}
-                  style={[styles.card, selected && styles.cardSelected]}
+                  style={({ pressed }) => [
+                    styles.card,
+                    selected && styles.cardSelected,
+                    pressed && styles.cardPressed,
+                  ]}
                   onPress={() => router.push(paymentDetailHref(payment.id) as Href)}
-                  activeOpacity={0.85}
                   accessibilityRole="button"
-                  accessibilityLabel={`Buka transaksi ${payment.gatewayOrderId || payment.id}`}
+                  accessibilityLabel={`Buka transaksi ${orderCode}`}
                 >
                   {selected ? (
                     <View style={styles.selectedTag}>
@@ -250,49 +312,53 @@ export default function PaymentHistoryScreen() {
                       <Text style={styles.selectedTagText}>Transaksi dari notifikasi</Text>
                     </View>
                   ) : null}
-                  <View style={styles.cardTop}>
-                    <View style={styles.cardIcon}>
-                      <Ionicons name="card-outline" size={20} color={colors.primary} />
-                    </View>
-                    <View style={styles.cardCopy}>
-                      <View style={styles.cardBadgeRow}>
-                        <PaymentStatusBadge status={payment.status} />
-                      </View>
-                      <Text style={styles.cardTitle} numberOfLines={2}>
-                        {session?.practicumName ?? 'Pembayaran tagihan praktikum'}
-                      </Text>
-                      <Text style={styles.cardMeta} numberOfLines={2}>
-                        {session ? `Kelas ${session.className}` : 'Sesi terkait tidak ditemukan'}
-                      </Text>
-                      <Text style={styles.cardOrder} numberOfLines={1}>
-                        {payment.gatewayOrderId || payment.id}
-                      </Text>
-                    </View>
-                  </View>
 
-                  <View style={styles.cardMiddle}>
+                  <View style={styles.cardTopRow}>
                     <Text style={styles.amountValue}>{formatRupiah(payment.amount)}</Text>
                     <Text style={styles.dateText}>{formatDateTime(payment.createdAt)}</Text>
                   </View>
 
-                  {payment.paymentType ? (
-                    <Text style={styles.methodText}>Metode: {payment.paymentType}</Text>
-                  ) : null}
+                  <View style={styles.supportBlock}>
+                    <Text style={styles.courseTitle} numberOfLines={2}>
+                      {session
+                        ? `${session.practicumName} · Kelas ${session.className}`
+                        : 'Pembayaran tagihan praktikum'}
+                    </Text>
 
-                  <Text style={styles.hint}>{paymentStatusHint(payment.status)}</Text>
+                    <View style={styles.orderRow}>
+                      <Text style={styles.orderCode} numberOfLines={1}>
+                        {truncateOrderMiddle(orderCode)}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Salin kode order ${orderCode}`}
+                        onPress={(e) => void handleCopyOrder(e, payment.id, orderCode)}
+                        style={({ pressed }) => [styles.copyBtn, pressed && styles.pressed]}
+                        hitSlop={6}
+                      >
+                        <Ionicons
+                          name={isCopied ? 'checkmark-outline' : 'copy-outline'}
+                          size={14}
+                          color={isCopied ? colors.success : colors.primaryDark}
+                        />
+                        <Text style={[styles.copyBtnText, isCopied && styles.copyBtnTextDone]}>
+                          {isCopied ? 'Disalin' : 'Salin'}
+                        </Text>
+                      </Pressable>
+                    </View>
+
+                    {payment.paymentType ? (
+                      <Text style={styles.methodText} numberOfLines={1}>
+                        Metode: {payment.paymentType}
+                      </Text>
+                    ) : null}
+                  </View>
 
                   <View style={styles.cardFooter}>
-                    <View style={styles.fineRow}>
-                      <Text style={styles.fineLabel}>Status tagihan</Text>
-                      {fine ? (
-                        <FineStatusBadge status={fine.status} />
-                      ) : (
-                        <Text style={styles.fineMissing}>Tidak tersedia</Text>
-                      )}
-                    </View>
-                    <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                    <PaymentStatusBadge status={payment.status} />
+                    <Ionicons name="chevron-forward" size={18} color={colors.inkSoft} />
                   </View>
-                </TouchableOpacity>
+                </Pressable>
               );
             })}
           </View>
@@ -305,82 +371,42 @@ export default function PaymentHistoryScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   content: {
     width: '100%',
     maxWidth: 720,
     alignSelf: 'center',
-    gap: spacing.md,
+    gap: spacing.lg,
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.xs,
     paddingBottom: spacing.xxxl,
   },
-  summaryCard: {
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  summaryTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  summaryNavButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  heroBlock: {
     gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
-    backgroundColor: colors.primarySofter,
   },
-  summaryNavText: {
+  crossLinkRow: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    paddingHorizontal: 4,
+  },
+  crossLinkText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 13.5,
   },
-  summaryIcon: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.lg,
-    backgroundColor: colors.primarySofter,
-  },
-  summaryCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  summaryLabel: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-  },
-  summaryAmount: {
-    color: colors.primaryDeep,
-    fontFamily: fonts.heading,
-    fontSize: 26,
-  },
-  summaryMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 13,
+  pressed: {
+    opacity: 0.78,
   },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.warning,
     backgroundColor: colors.warningBg,
@@ -397,7 +423,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.danger,
     backgroundColor: colors.dangerBg,
@@ -419,72 +445,97 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 13,
   },
-  filterRow: {
+  folderTabRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingVertical: 2,
+    alignItems: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 2,
   },
-  filterChip: {
-    minHeight: 44,
-    flexDirection: 'row',
+  folderTab: {
+    paddingTop: 10,
+    paddingBottom: 9,
+    paddingHorizontal: 13,
+    borderRadius: 16,
+    backgroundColor: '#F8EFF3',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
+  },
+  folderTabActive: {
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#F6D5E2',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  filterChipActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
+  folderTabPressed: {
+    backgroundColor: colors.primarySofter,
   },
-  filterText: {
-    color: colors.textSecondary,
+  folderTabLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  folderTabText: {
+    color: colors.inkSoft,
     fontFamily: fonts.semiBold,
     fontSize: 13,
   },
-  filterTextActive: {
+  folderTabTextActive: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
   },
-  filterCount: {
+  folderCountPill: {
     minWidth: 20,
-    height: 20,
+    height: 19,
+    paddingHorizontal: 6,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.07)',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 5,
-    borderRadius: radius.pill,
-    backgroundColor: colors.neutralBg,
   },
-  filterCountActive: {
-    backgroundColor: colors.surface,
+  folderCountPillActive: {
+    backgroundColor: colors.primarySofter,
   },
-  filterCountText: {
-    color: colors.textSecondary,
+  folderCountText: {
+    color: colors.inkSoft,
     fontFamily: fonts.bold,
-    fontSize: 12,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
-  filterCountTextActive: {
+  folderCountTextActive: {
     color: colors.primaryDark,
   },
+  folderIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
   list: {
-    gap: spacing.sm,
+    gap: spacing.md,
   },
   card: {
     gap: spacing.sm,
     padding: spacing.lg,
-    borderRadius: radius.lg,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#F6D5E2',
     backgroundColor: colors.surface,
-    ...shadows.card,
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 2,
   },
   cardSelected: {
     borderColor: colors.primary,
     borderWidth: 2,
+  },
+  cardPressed: {
+    backgroundColor: colors.primarySofter,
   },
   selectedTag: {
     flexDirection: 'row',
@@ -501,112 +552,97 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 12,
   },
-  cardTop: {
+  cardTopRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  cardIcon: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.md,
-    backgroundColor: colors.primarySofter,
-  },
-  cardCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
-  },
-  cardBadgeRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 2,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontFamily: fonts.bold,
-    fontSize: 16,
-    lineHeight: 22,
-  },
-  cardMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-  },
-  cardOrder: {
-    color: colors.textMuted,
-    fontFamily: fonts.regular,
-    fontSize: 12,
-  },
-  cardMiddle: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
+    alignItems: 'baseline',
     justifyContent: 'space-between',
     gap: spacing.sm,
   },
   amountValue: {
-    color: colors.primaryDeep,
+    color: colors.ink,
     fontFamily: fonts.heading,
     fontSize: 18,
+    fontVariant: ['tabular-nums'],
   },
   dateText: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 12,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
   },
-  methodText: {
-    color: colors.text,
+  supportBlock: {
+    gap: 5,
+  },
+  courseTitle: {
+    color: colors.ink,
     fontFamily: fonts.semiBold,
-    fontSize: 13,
+    fontSize: 14,
+    lineHeight: 20,
   },
-  hint: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  cardFooter: {
+  orderRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingTop: spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
   },
-  fineRow: {
+  orderCode: {
+    flex: 1,
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  copyBtn: {
+    minHeight: 28,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.xs,
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    borderWidth: 1,
+    borderColor: '#F5D6E3',
   },
-  fineLabel: {
-    color: colors.textMuted,
-    fontFamily: fonts.regular,
+  copyBtnText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
     fontSize: 12,
   },
-  fineMissing: {
-    color: colors.textMuted,
+  copyBtnTextDone: {
+    color: colors.success,
+  },
+  methodText: {
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 12,
+    fontSize: 13,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    paddingTop: spacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: '#F7E6EE',
   },
   stateCard: {
     alignItems: 'center',
     gap: spacing.sm,
-    marginTop: spacing.md,
     padding: spacing.xl,
-    borderRadius: radius.lg,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#F6D5E2',
     backgroundColor: colors.surface,
-    ...shadows.card,
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 2,
   },
   stateIcon: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     marginBottom: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
@@ -614,15 +650,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySofter,
   },
   stateTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
     fontSize: 16,
     textAlign: 'center',
   },
   stateCopy: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 14,
+    fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
   },
@@ -638,6 +674,6 @@ const styles = StyleSheet.create({
   primaryActionText: {
     color: colors.textOnPrimary,
     fontFamily: fonts.bold,
-    fontSize: 15,
+    fontSize: 14,
   },
 });

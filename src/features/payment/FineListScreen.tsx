@@ -3,40 +3,73 @@ import { router, type Href } from 'expo-router';
 import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import DashboardHeroCard from '../../components/DashboardHeroCard';
 import ScreenHeader from '../../components/ScreenHeader';
 import { useFines, usePayments } from '../../hooks/useFines';
 import { usePendingPaymentSync } from '../../hooks/usePendingPaymentSync';
 import { useSessions } from '../../hooks/useSessions';
-import { colors, fonts, radius, shadows, spacing } from '../../theme';
+import { colors, fonts, radius, spacing } from '../../theme';
 import { formatDateLong } from '../../utils/format';
 import { FineStatusBadge, PaymentStatusBadge } from './PaymentBadges';
 import {
   FINE_STATUSES,
-  FINE_STATUS_LABELS,
+  type Fine,
   type FineStatus,
+  type Payment,
 } from './payment.types';
 import { fineDetailHref, PAYMENT_ROUTES } from './paymentRoutes';
 import {
   formatRupiah,
-  isOutstandingFine,
   latestPaymentForFine,
   sumOutstandingFines,
 } from './payment.utils';
 
 type FilterKey = 'all' | FineStatus;
 
+const SHORT_FINE_FILTER_LABELS: Record<FineStatus, string> = {
+  unpaid: 'Belum bayar',
+  pending: 'Menunggu',
+  paid: 'Lunas',
+  failed: 'Gagal',
+  cancelled: 'Batal',
+};
+
 const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'all', label: 'Semua' },
-  ...FINE_STATUSES.map((status) => ({ key: status, label: FINE_STATUS_LABELS[status] })),
+  { key: 'unpaid', label: SHORT_FINE_FILTER_LABELS.unpaid },
+  { key: 'pending', label: SHORT_FINE_FILTER_LABELS.pending },
+  { key: 'failed', label: SHORT_FINE_FILTER_LABELS.failed },
+  { key: 'paid', label: SHORT_FINE_FILTER_LABELS.paid },
+  { key: 'cancelled', label: SHORT_FINE_FILTER_LABELS.cancelled },
 ];
+
+function getAccentStripColor(fine: Fine, latestPayment: Payment | undefined): string {
+  if (fine.status === 'paid') return colors.success;
+  if (latestPayment) {
+    if (latestPayment.status === 'success') return colors.success;
+    if (latestPayment.status === 'pending') return colors.warning;
+    if (latestPayment.status === 'failed' || latestPayment.status === 'expired') return colors.danger;
+    return colors.neutral;
+  }
+  if (fine.status === 'unpaid' || fine.status === 'pending') return colors.warning;
+  if (fine.status === 'failed') return colors.danger;
+  return colors.neutral;
+}
+
+function getHelpfulReason(reason?: string): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  if (/^\[Data Uji\]/i.test(trimmed)) return null;
+  return trimmed;
+}
 
 export default function FineListScreen() {
   const fines = useFines();
@@ -64,10 +97,6 @@ export default function FineListScreen() {
   );
 
   const outstandingTotal = useMemo(() => sumOutstandingFines(fines.data), [fines.data]);
-  const outstandingCount = useMemo(
-    () => fines.data.filter(isOutstandingFine).length,
-    [fines.data],
-  );
 
   const handleBack = () => {
     if (router.canGoBack()) {
@@ -105,32 +134,39 @@ export default function FineListScreen() {
           />
         )}
       >
-        <View style={styles.summaryCard}>
-          <View style={styles.summaryTop}>
-            <View style={styles.summaryIcon}>
-              <Ionicons name="receipt-outline" size={24} color={colors.primary} />
-            </View>
-            <View style={styles.summaryCopy}>
-              <Text style={styles.summaryLabel}>Total belum lunas</Text>
-              <Text style={styles.summaryAmount}>{formatRupiah(outstandingTotal)}</Text>
-              <Text style={styles.summaryMeta}>
-                {outstandingCount === 0
-                  ? 'Tidak ada tagihan aktif'
-                  : `${outstandingCount} tagihan perlu diselesaikan`}
-              </Text>
-            </View>
-          </View>
-          <TouchableOpacity
-            style={styles.summaryNavButton}
-            onPress={() => router.replace(PAYMENT_ROUTES.paymentHistory as Href)}
-            activeOpacity={0.85}
-            accessibilityRole="button"
+        <View style={styles.heroBlock}>
+          <DashboardHeroCard
+            eyebrow="Total belum lunas"
+            primaryValue={formatRupiah(outstandingTotal)}
+            icon="receipt-outline"
+            stats={[
+              {
+                label: 'Belum bayar',
+                value: String(counts.unpaid ?? 0),
+                icon: 'alert-circle-outline',
+              },
+              {
+                label: 'Menunggu',
+                value: String(counts.pending ?? 0),
+                icon: 'time-outline',
+              },
+              {
+                label: 'Gagal',
+                value: String(counts.failed ?? 0),
+                icon: 'close-circle-outline',
+              },
+            ]}
+          />
+
+          <Pressable
+            accessibilityRole="link"
             accessibilityLabel="Buka riwayat pembayaran"
+            onPress={() => router.replace(PAYMENT_ROUTES.paymentHistory as Href)}
+            style={({ pressed }) => [styles.crossLinkRow, pressed && styles.pressed]}
           >
-            <Ionicons name="card-outline" size={16} color={colors.primaryDark} />
-            <Text style={styles.summaryNavText}>Lihat Riwayat Pembayaran</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.primaryDark} />
-          </TouchableOpacity>
+            <Text style={styles.crossLinkText}>Lihat Riwayat Pembayaran</Text>
+            <Ionicons name="chevron-forward" size={15} color={colors.primaryDark} />
+          </Pressable>
         </View>
 
         {fines.fromCache ? (
@@ -146,44 +182,50 @@ export default function FineListScreen() {
           <View style={styles.errorBanner}>
             <Ionicons name="alert-circle-outline" size={16} color={colors.danger} />
             <Text style={styles.errorBannerText}>{fines.error}</Text>
-            <TouchableOpacity
+            <Pressable
               onPress={fines.retry}
               accessibilityRole="button"
               accessibilityLabel="Coba muat ulang tagihan"
               style={styles.bannerAction}
             >
               <Text style={styles.bannerActionText}>Coba Lagi</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         ) : null}
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
+          contentContainerStyle={styles.folderTabRow}
           accessibilityLabel="Filter status tagihan"
         >
           {FILTERS.map((item) => {
             const active = item.key === filter;
             return (
-              <TouchableOpacity
+              <Pressable
                 key={item.key}
-                style={[styles.filterChip, active && styles.filterChipActive]}
-                onPress={() => setFilter(item.key)}
-                activeOpacity={0.85}
-                accessibilityRole="button"
+                accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`Filter ${item.label}`}
+                onPress={() => setFilter(item.key)}
+                style={({ pressed }) => [
+                  styles.folderTab,
+                  active && styles.folderTabActive,
+                  pressed && !active && styles.folderTabPressed,
+                ]}
               >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                  {item.label}
-                </Text>
-                <View style={[styles.filterCount, active && styles.filterCountActive]}>
-                  <Text style={[styles.filterCountText, active && styles.filterCountTextActive]}>
-                    {counts[item.key] ?? 0}
+                <View style={styles.folderTabLabelRow}>
+                  <Text style={[styles.folderTabText, active && styles.folderTabTextActive]}>
+                    {item.label}
                   </Text>
+                  <View style={[styles.folderCountPill, active && styles.folderCountPillActive]}>
+                    <Text style={[styles.folderCountText, active && styles.folderCountTextActive]}>
+                      {counts[item.key] ?? 0}
+                    </Text>
+                  </View>
                 </View>
-              </TouchableOpacity>
+                {active ? <View style={styles.folderIndicator} /> : null}
+              </Pressable>
             );
           })}
         </ScrollView>
@@ -201,14 +243,13 @@ export default function FineListScreen() {
             </View>
             <Text style={styles.stateTitle}>Tagihan tidak dapat dimuat</Text>
             <Text style={styles.stateCopy}>{fines.error}</Text>
-            <TouchableOpacity
-              style={styles.primaryAction}
+            <Pressable
+              style={({ pressed }) => [styles.primaryAction, pressed && styles.pressed]}
               onPress={fines.retry}
-              activeOpacity={0.85}
               accessibilityRole="button"
             >
               <Text style={styles.primaryActionText}>Coba Lagi</Text>
-            </TouchableOpacity>
+            </Pressable>
           </View>
         ) : visibleFines.length === 0 ? (
           <View style={styles.stateCard}>
@@ -227,55 +268,52 @@ export default function FineListScreen() {
             {visibleFines.map((fine) => {
               const session = sessionById.get(fine.sessionId);
               const latestPayment = latestPaymentForFine(payments.data, fine.id);
+              const stripColor = getAccentStripColor(fine, latestPayment);
+              const helpfulReason = getHelpfulReason(fine.reason);
+
               return (
-                <TouchableOpacity
+                <Pressable
                   key={fine.id}
-                  style={styles.card}
+                  style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
                   onPress={() => router.push(fineDetailHref(fine.id) as Href)}
-                  activeOpacity={0.85}
                   accessibilityRole="button"
                   accessibilityLabel={`Buka tagihan ${formatRupiah(fine.amount)}`}
                 >
-                  <View style={styles.cardTop}>
-                    <View style={styles.cardIcon}>
-                      <Ionicons name="receipt-outline" size={20} color={colors.primary} />
-                    </View>
-                    <View style={styles.cardCopy}>
-                      <View style={styles.cardBadgeRow}>
-                        <FineStatusBadge status={fine.status} />
-                      </View>
+                  <View style={[styles.statusStrip, { backgroundColor: stripColor }]} />
+                  <View style={styles.cardBody}>
+                    <View style={styles.cardHeaderRow}>
                       <Text style={styles.cardTitle} numberOfLines={2}>
                         {session?.practicumName ?? 'Tagihan denda praktikum'}
                       </Text>
-                      <Text style={styles.cardMeta} numberOfLines={2}>
-                        {session
-                          ? `Kelas ${session.className} · ${formatDateLong(session.startsAt)}`
-                          : 'Sesi terkait tidak ditemukan'}
-                      </Text>
+                      <View style={styles.cardBadgeWrap}>
+                        {fine.status === 'paid' ? (
+                          <FineStatusBadge status="paid" />
+                        ) : latestPayment ? (
+                          <PaymentStatusBadge status={latestPayment.status} />
+                        ) : (
+                          <FineStatusBadge status={fine.status} />
+                        )}
+                      </View>
                     </View>
-                  </View>
 
-                  {fine.reason ? (
-                    <Text style={styles.cardReason} numberOfLines={2}>
-                      {fine.reason}
+                    <Text style={styles.cardMeta} numberOfLines={2}>
+                      {session
+                        ? `Kelas ${session.className} · ${formatDateLong(session.startsAt)}`
+                        : 'Sesi terkait tidak ditemukan'}
                     </Text>
-                  ) : null}
 
-                  <View style={styles.cardFooter}>
-                    <View style={styles.amountBlock}>
-                      <Text style={styles.amountLabel}>Nominal tagihan</Text>
+                    {helpfulReason ? (
+                      <Text style={styles.cardReason} numberOfLines={2}>
+                        {helpfulReason}
+                      </Text>
+                    ) : null}
+
+                    <View style={styles.cardFooter}>
                       <Text style={styles.amountValue}>{formatRupiah(fine.amount)}</Text>
-                    </View>
-                    <View style={styles.cardFooterRight}>
-                      {latestPayment ? (
-                        <PaymentStatusBadge status={latestPayment.status} />
-                      ) : (
-                        <Text style={styles.noPaymentText}>Belum ada transaksi</Text>
-                      )}
-                      <Ionicons name="chevron-forward" size={16} color={colors.primary} />
+                      <Ionicons name="chevron-forward" size={18} color={colors.inkSoft} />
                     </View>
                   </View>
-                </TouchableOpacity>
+                </Pressable>
               );
             })}
           </View>
@@ -288,82 +326,42 @@ export default function FineListScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: colors.background,
+    backgroundColor: colors.surface,
   },
   content: {
     width: '100%',
     maxWidth: 720,
     alignSelf: 'center',
-    gap: spacing.md,
+    gap: spacing.lg,
     paddingHorizontal: spacing.xl,
-    paddingTop: spacing.sm,
+    paddingTop: spacing.xs,
     paddingBottom: spacing.xxxl,
   },
-  summaryCard: {
-    gap: spacing.md,
-    padding: spacing.lg,
-    borderRadius: radius.xl,
-    borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  summaryTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.md,
-  },
-  summaryNavButton: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  heroBlock: {
     gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.md,
-    borderWidth: 1,
-    borderColor: colors.primarySoft,
-    backgroundColor: colors.primarySofter,
   },
-  summaryNavText: {
+  crossLinkRow: {
+    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    paddingHorizontal: 4,
+  },
+  crossLinkText: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
-    fontSize: 14,
+    fontSize: 13.5,
   },
-  summaryIcon: {
-    width: 52,
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: radius.lg,
-    backgroundColor: colors.primarySofter,
-  },
-  summaryCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 2,
-  },
-  summaryLabel: {
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 13,
-  },
-  summaryAmount: {
-    color: colors.primaryDeep,
-    fontFamily: fonts.heading,
-    fontSize: 26,
-  },
-  summaryMeta: {
-    color: colors.textSecondary,
-    fontFamily: fonts.regular,
-    fontSize: 13,
+  pressed: {
+    opacity: 0.78,
   },
   infoBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.warning,
     backgroundColor: colors.warningBg,
@@ -380,7 +378,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
     padding: spacing.md,
-    borderRadius: radius.md,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: colors.danger,
     backgroundColor: colors.dangerBg,
@@ -402,156 +400,164 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     fontSize: 13,
   },
-  filterRow: {
+  folderTabRow: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingVertical: 2,
+    alignItems: 'flex-end',
+    gap: 6,
+    paddingHorizontal: 2,
   },
-  filterChip: {
-    minHeight: 44,
-    flexDirection: 'row',
+  folderTab: {
+    paddingTop: 10,
+    paddingBottom: 9,
+    paddingHorizontal: 13,
+    borderRadius: 16,
+    backgroundColor: '#F8EFF3',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 8,
-    borderRadius: radius.pill,
-    borderWidth: 1,
-    borderColor: colors.border,
+  },
+  folderTabActive: {
     backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: '#F6D5E2',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
   },
-  filterChipActive: {
-    borderColor: colors.primary,
-    backgroundColor: colors.primarySoft,
+  folderTabPressed: {
+    backgroundColor: colors.primarySofter,
   },
-  filterText: {
-    color: colors.textSecondary,
+  folderTabLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  folderTabText: {
+    color: colors.inkSoft,
     fontFamily: fonts.semiBold,
     fontSize: 13,
   },
-  filterTextActive: {
+  folderTabTextActive: {
     color: colors.primaryDark,
     fontFamily: fonts.bold,
   },
-  filterCount: {
+  folderCountPill: {
     minWidth: 20,
-    height: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 5,
+    height: 19,
+    paddingHorizontal: 6,
     borderRadius: radius.pill,
-    backgroundColor: colors.neutralBg,
-  },
-  filterCountActive: {
-    backgroundColor: colors.surface,
-  },
-  filterCountText: {
-    color: colors.textSecondary,
-    fontFamily: fonts.bold,
-    fontSize: 12,
-  },
-  filterCountTextActive: {
-    color: colors.primaryDark,
-  },
-  list: {
-    gap: spacing.sm,
-  },
-  card: {
-    gap: spacing.sm,
-    padding: spacing.lg,
-    borderRadius: radius.lg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    ...shadows.card,
-  },
-  cardTop: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: spacing.sm,
-  },
-  cardIcon: {
-    width: 38,
-    height: 38,
+    backgroundColor: 'rgba(43, 18, 32, 0.07)',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: radius.md,
+  },
+  folderCountPillActive: {
     backgroundColor: colors.primarySofter,
   },
-  cardCopy: {
-    flex: 1,
-    minWidth: 0,
-    gap: 4,
+  folderCountText: {
+    color: colors.inkSoft,
+    fontFamily: fonts.bold,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
-  cardBadgeRow: {
+  folderCountTextActive: {
+    color: colors.primaryDark,
+  },
+  folderIndicator: {
+    width: 24,
+    height: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  list: {
+    gap: spacing.md,
+  },
+  card: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    marginBottom: 2,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: '#F6D5E2',
+    backgroundColor: colors.surface,
+    overflow: 'hidden',
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 2,
+  },
+  cardPressed: {
+    backgroundColor: colors.primarySofter,
+  },
+  statusStrip: {
+    width: 4,
+  },
+  cardBody: {
+    flex: 1,
+    padding: spacing.lg,
+    gap: 6,
+  },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   cardTitle: {
-    color: colors.text,
+    flex: 1,
+    minWidth: 0,
+    color: colors.ink,
     fontFamily: fonts.bold,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: 15.5,
+    lineHeight: 21,
+  },
+  cardBadgeWrap: {
+    flexShrink: 0,
   },
   cardMeta: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
+    lineHeight: 19,
   },
   cardReason: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
     fontSize: 13,
     lineHeight: 19,
   },
   cardFooter: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: spacing.sm,
-    paddingTop: spacing.xs,
+    marginTop: 4,
+    paddingTop: spacing.sm,
     borderTopWidth: 1,
-    borderTopColor: colors.border,
-  },
-  amountBlock: {
-    gap: 1,
-  },
-  amountLabel: {
-    color: colors.textMuted,
-    fontFamily: fonts.regular,
-    fontSize: 12,
+    borderTopColor: '#F7E6EE',
   },
   amountValue: {
-    color: colors.primaryDeep,
+    color: colors.ink,
     fontFamily: fonts.heading,
-    fontSize: 18,
-  },
-  cardFooterRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-  },
-  noPaymentText: {
-    color: colors.textMuted,
-    fontFamily: fonts.regular,
-    fontSize: 12,
+    fontSize: 17,
+    fontVariant: ['tabular-nums'],
   },
   stateCard: {
     alignItems: 'center',
     gap: spacing.sm,
-    marginTop: spacing.md,
     padding: spacing.xl,
-    borderRadius: radius.lg,
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: '#F6D5E2',
     backgroundColor: colors.surface,
-    ...shadows.card,
+    shadowColor: colors.primaryDark,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.06,
+    shadowRadius: 14,
+    elevation: 2,
   },
   stateIcon: {
-    width: 52,
-    height: 52,
+    width: 50,
+    height: 50,
     marginBottom: spacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
@@ -559,15 +565,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primarySofter,
   },
   stateTitle: {
-    color: colors.text,
+    color: colors.ink,
     fontFamily: fonts.bold,
     fontSize: 16,
     textAlign: 'center',
   },
   stateCopy: {
-    color: colors.textSecondary,
+    color: colors.inkSoft,
     fontFamily: fonts.regular,
-    fontSize: 14,
+    fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
   },
@@ -583,6 +589,6 @@ const styles = StyleSheet.create({
   primaryActionText: {
     color: colors.textOnPrimary,
     fontFamily: fonts.bold,
-    fontSize: 15,
+    fontSize: 14,
   },
 });
