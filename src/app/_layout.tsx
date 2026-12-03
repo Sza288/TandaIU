@@ -2,6 +2,7 @@ import { NunitoSans_400Regular } from '@expo-google-fonts/nunito-sans/400Regular
 import { NunitoSans_600SemiBold } from '@expo-google-fonts/nunito-sans/600SemiBold';
 import { NunitoSans_700Bold } from '@expo-google-fonts/nunito-sans/700Bold';
 import { NunitoSans_800ExtraBold } from '@expo-google-fonts/nunito-sans/800ExtraBold';
+import { useEffect } from 'react';
 import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -24,6 +25,33 @@ function NotificationNavigation(): null {
 }
 
 export default function RootLayout() {
+  useEffect(() => {
+    console.log('[DBG-PRESENSI] RootLayout MOUNT');
+    const errorUtils = (globalThis as {
+      ErrorUtils?: {
+        getGlobalHandler?: () => ((error: unknown, isFatal?: boolean) => void) | undefined;
+        setGlobalHandler?: (handler: (error: unknown, isFatal?: boolean) => void) => void;
+      };
+    }).ErrorUtils;
+    const previousHandler = errorUtils?.getGlobalHandler?.();
+    if (errorUtils?.setGlobalHandler) {
+      errorUtils.setGlobalHandler((error, isFatal) => {
+        console.log('[DBG-PRESENSI] GLOBAL_ERROR', {
+          isFatal: Boolean(isFatal),
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+        previousHandler?.(error, isFatal);
+      });
+    }
+    return () => {
+      console.log('[DBG-PRESENSI] RootLayout UNMOUNT');
+      if (errorUtils?.setGlobalHandler && previousHandler) {
+        errorUtils.setGlobalHandler(previousHandler);
+      }
+    };
+  }, []);
+
   const [fontsLoaded, fontError] = useFonts({
     NunitoSans_400Regular,
     NunitoSans_600SemiBold,

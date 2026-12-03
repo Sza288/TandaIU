@@ -2,6 +2,52 @@ import { Ionicons } from '@expo/vector-icons';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { colors, fonts, radius, shadows, spacing } from '../theme';
 
+export type ConfirmationModalTone = 'default' | 'success' | 'error';
+
+export type ConfirmationModalVisualConfig = {
+  iconName: 'checkmark-circle-outline' | 'alert-circle-outline' | 'help-circle-outline';
+  iconColor: string;
+  iconVariant: 'default' | 'success' | 'danger';
+  buttonVariant: 'confirm' | 'destructive';
+  showCancel: boolean;
+};
+
+export function resolveConfirmationModalConfig({
+  tone = 'default',
+  destructive = false,
+  hideCancel = false,
+}: {
+  tone?: ConfirmationModalTone;
+  destructive?: boolean;
+  hideCancel?: boolean;
+}): ConfirmationModalVisualConfig {
+  if (tone === 'success') {
+    return {
+      iconName: 'checkmark-circle-outline',
+      iconColor: colors.success,
+      iconVariant: 'success',
+      buttonVariant: 'confirm',
+      showCancel: !hideCancel,
+    };
+  }
+  if (tone === 'error') {
+    return {
+      iconName: 'alert-circle-outline',
+      iconColor: colors.danger,
+      iconVariant: 'danger',
+      buttonVariant: destructive ? 'destructive' : 'confirm',
+      showCancel: !hideCancel,
+    };
+  }
+  return {
+    iconName: destructive ? 'alert-circle-outline' : 'help-circle-outline',
+    iconColor: destructive ? colors.danger : colors.primary,
+    iconVariant: destructive ? 'danger' : 'default',
+    buttonVariant: destructive ? 'destructive' : 'confirm',
+    showCancel: !hideCancel,
+  };
+}
+
 type Props = {
   visible: boolean;
   title: string;
@@ -9,6 +55,8 @@ type Props = {
   confirmLabel: string;
   cancelLabel?: string;
   destructive?: boolean;
+  tone?: ConfirmationModalTone;
+  hideCancel?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
 };
@@ -20,9 +68,13 @@ export default function ConfirmationModal({
   confirmLabel,
   cancelLabel = 'Batal',
   destructive = false,
+  tone = 'default',
+  hideCancel = false,
   onCancel,
   onConfirm,
 }: Props) {
+  const visual = resolveConfirmationModalConfig({ tone, destructive, hideCancel });
+
   return (
     <Modal
       visible={visible}
@@ -33,35 +85,45 @@ export default function ConfirmationModal({
     >
       <View style={styles.overlay}>
         <View style={styles.card}>
-          <View style={[styles.icon, destructive && styles.iconDestructive]}>
+          <View
+            style={[
+              styles.icon,
+              visual.iconVariant === 'danger' && styles.iconDestructive,
+              visual.iconVariant === 'success' && styles.iconSuccess,
+            ]}
+          >
             <Ionicons
-              name={destructive ? 'alert-circle-outline' : 'help-circle-outline'}
+              name={visual.iconName}
               size={24}
-              color={destructive ? colors.danger : colors.primary}
+              color={visual.iconColor}
             />
           </View>
           <Text style={styles.title}>{title}</Text>
           <Text style={styles.message}>{message}</Text>
           <View style={styles.actions}>
-            <Pressable
-              onPress={onCancel}
-              accessibilityRole="button"
-              accessibilityLabel={cancelLabel}
-              style={({ pressed }) => [
-                styles.button,
-                styles.cancelButton,
-                pressed && styles.buttonPressed,
-              ]}
-            >
-              <Text style={styles.cancelText}>{cancelLabel}</Text>
-            </Pressable>
+            {visual.showCancel ? (
+              <Pressable
+                onPress={onCancel}
+                accessibilityRole="button"
+                accessibilityLabel={cancelLabel}
+                style={({ pressed }) => [
+                  styles.button,
+                  styles.cancelButton,
+                  pressed && styles.buttonPressed,
+                ]}
+              >
+                <Text style={styles.cancelText}>{cancelLabel}</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               onPress={onConfirm}
               accessibilityRole="button"
               accessibilityLabel={confirmLabel}
               style={({ pressed }) => [
                 styles.button,
-                destructive ? styles.destructiveButton : styles.confirmButton,
+                visual.buttonVariant === 'destructive'
+                  ? styles.destructiveButton
+                  : styles.confirmButton,
                 pressed && styles.buttonPressed,
               ]}
             >
@@ -102,6 +164,9 @@ const styles = StyleSheet.create({
   },
   iconDestructive: {
     backgroundColor: colors.dangerBg,
+  },
+  iconSuccess: {
+    backgroundColor: colors.successBg,
   },
   title: {
     fontFamily: fonts.heading,

@@ -38,6 +38,19 @@ export default function AuthNavigationGate({ children }: AuthNavigationGateProps
   const pendingNavigationTarget = useRef<string | null>(null);
 
   useEffect(() => {
+    console.log('[DBG-PRESENSI] AuthNavigationGate MOUNT');
+    return () => console.log('[DBG-PRESENSI] AuthNavigationGate UNMOUNT');
+  }, []);
+
+  useEffect(() => {
+    console.log('[DBG-PRESENSI] AuthNavigationGate state', {
+      pathname,
+      sessionStatus: session?.status ?? 'null',
+      navigationTarget,
+    });
+  }, [navigationTarget, pathname, session?.status]);
+
+  useEffect(() => {
     if (!session) {
       pendingNavigationTarget.current = null;
       return;
@@ -57,6 +70,7 @@ export default function AuthNavigationGate({ children }: AuthNavigationGateProps
     }
     if (pendingNavigationTarget.current !== target) {
       pendingNavigationTarget.current = target;
+      console.log('[DBG-PRESENSI] AuthNavigationGate router.replace', { pathname, target });
       router.replace(target as Href);
     }
   }, [navigationTarget, pathname, requestedReturnTo, session]);

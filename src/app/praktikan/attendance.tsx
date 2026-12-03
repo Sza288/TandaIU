@@ -37,6 +37,12 @@ import {
 } from '../../services/attendanceService';
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { PracticumSession } from '../../types';
+import {
+  buildAttendanceErrorModal,
+  buildAttendanceSuccessModal,
+  canStartAttendanceSubmit,
+  type AttendanceResultModalState,
+} from '../../utils/attendanceFeedback';
 import { parseAttendanceLink } from '../../utils/attendanceLink';
 import { parseAttendanceQrPayload } from '../../utils/attendanceQr';
 import { formatDateLong, formatTime, formatTimeRange } from '../../utils/format';
@@ -179,7 +185,19 @@ export default function PraktikanAttendanceScreen() {
   const [selectedSession, setSelectedSession] = useState<PracticumSession | null>(null);
   const [submittingSessionId, setSubmittingSessionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [resultModal, setResultModal] = useState<AttendanceResultModalState | null>(null);
   const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    console.log('[DBG-PRESENSI] attendance.tsx MOUNT', { linkedSessionId });
+    return () => console.log('[DBG-PRESENSI] attendance.tsx UNMOUNT', { linkedSessionId });
+  }, [linkedSessionId]);
+
+  useEffect(() => {
+    if (resultModal) {
+      console.log('[DBG-PRESENSI] attendance.tsx resultModal SET', resultModal);
+    }
+  }, [resultModal]);
 
   const [scanLineAnim] = useState(() => new Animated.Value(0));
 
@@ -340,20 +358,18 @@ export default function PraktikanAttendanceScreen() {
     }
 
     if (!parseAttendanceQrPayload(data)) {
+      const errorText = 'Format QR tidak valid. Pindai QR presensi yang ditampilkan asisten.';
       setQrStatus('Format QR tidak dikenali');
-      setFeedback({
-        tone: 'error',
-        message: 'Format QR tidak valid. Pindai QR presensi yang ditampilkan asisten.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
 
     if (openUnattendedSessions.length === 0) {
+      const errorText = 'Saat ini belum ada sesi terbuka untuk kelasmu yang menunggu presensi.';
       setQrStatus('Tidak ada sesi terbuka');
-      setFeedback({
-        tone: 'error',
-        message: 'Saat ini belum ada sesi terbuka untuk kelasmu yang menunggu presensi.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
 
@@ -372,12 +388,11 @@ export default function PraktikanAttendanceScreen() {
         }
         lastValidationReason = validation.reason;
       } catch {
+        const errorText = 'Layanan validasi QR tidak merespons. Periksa koneksi lalu pindai ulang.';
         setQrBusy(false);
         setQrStatus('Gagal menghubungi server');
-        setFeedback({
-          tone: 'error',
-          message: 'Layanan validasi QR tidak merespons. Periksa koneksi lalu pindai ulang.',
-        });
+        setFeedback({ tone: 'error', message: errorText });
+        setResultModal(buildAttendanceErrorModal(errorText));
         return;
       }
     }
@@ -386,6 +401,7 @@ export default function PraktikanAttendanceScreen() {
       setQrBusy(false);
       setQrStatus('QR tidak valid');
       setFeedback({ tone: 'error', message: lastValidationReason });
+      setResultModal(buildAttendanceErrorModal(lastValidationReason));
       return;
     }
 
@@ -395,6 +411,7 @@ export default function PraktikanAttendanceScreen() {
       setQrBusy(false);
       setQrStatus('Lokasi belum tersedia');
       setFeedback({ tone: 'error', message: location.reason });
+      setResultModal(buildAttendanceErrorModal(location.reason));
       return;
     }
 
@@ -404,6 +421,11 @@ export default function PraktikanAttendanceScreen() {
         latitude: location.latitude,
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
+      });
+      console.log('[DBG-PRESENSI] attendance.tsx QR submitQrAttendance result', {
+        sessionId: matchedSession.id,
+        ok: qrResult.ok,
+        reason: qrResult.reason,
       });
       setQrBusy(false);
       if (qrResult.ok) {
@@ -420,83 +442,117 @@ export default function PraktikanAttendanceScreen() {
           tone: 'success',
           message: `Presensi QR ${matchedSession.practicumName} berhasil.${locationSummary ? ` ${locationSummary}.` : ''}`,
         });
+        setResultModal(
+          buildAttendanceSuccessModal({
+            practicumName: matchedSession.practicumName,
+            className: matchedSession.className,
+            attendedAtIso: new Date().toISOString(),
+            detail: locationSummary ? `Lokasi terverifikasi (${locationSummary}).` : null,
+          }),
+        );
       } else {
+        const errorText = qrResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.';
         setQrStatus('Presensi ditolak');
-        setFeedback({
-          tone: 'error',
-          message: qrResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.',
-        });
+        setFeedback({ tone: 'error', message: errorText });
+        setResultModal(buildAttendanceErrorModal(errorText));
       }
     } catch {
+      const errorText = 'Layanan presensi tidak merespons. Periksa koneksi lalu pindai ulang QR.';
       setQrBusy(false);
       setQrStatus('Gagal menyimpan presensi');
-      setFeedback({
-        tone: 'error',
-        message: 'Layanan presensi tidak merespons. Periksa koneksi lalu pindai ulang QR.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
     }
   }, [openUnattendedSessions, qrBusy]);
 
   const handleConfirmCheckIn = async () => {
-    if (!selectedSession || submittingSessionId) return;
+    if (
+      !selectedSession
+      || !canStartAttendanceSubmit({
+        busy: submittingSessionId !== null,
+        modalVisible: resultModal !== null,
+      })
+    ) return;
     if (!currentUser) {
+      const errorText = 'Identitas tidak valid. Masuk kembali dengan akun praktikan yang terdaftar.';
       setSelectedSession(null);
-      setFeedback({
-        tone: 'error',
-        message: 'Identitas tidak valid. Masuk kembali dengan akun praktikan yang terdaftar.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
     const eligibility = checkEnrollmentEligibility(enrollmentScope, selectedSession.id);
     if (!eligibility.ok) {
+      const errorText = eligibility.reason ?? 'Enrollment sesi ini belum terverifikasi, presensi tidak dapat dilakukan.';
       setSelectedSession(null);
-      setFeedback({
-        tone: 'error',
-        message: eligibility.reason ?? 'Enrollment sesi ini belum terverifikasi, presensi tidak dapat dilakukan.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
     const session = selectedSession;
     if (isSessionEnded(session, Date.now())) {
+      const errorText = 'Sudah melewati jam presensi.';
       setSelectedSession(null);
-      setFeedback({
-        tone: 'error',
-        message: 'Sudah melewati jam presensi.',
-      });
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
     setSelectedSession(null);
     setSubmittingSessionId(session.id);
+    console.log('[DBG-PRESENSI] attendance.tsx handleConfirmCheckIn START', { sessionId: session.id });
 
-    const location = await acquireDeviceLocation();
-    if (!location.ok) {
+    try {
+      const location = await acquireDeviceLocation();
+      console.log('[DBG-PRESENSI] attendance.tsx location result', { ok: location.ok });
+      if (!location.ok) {
+        setSubmittingSessionId(null);
+        setFeedback({ tone: 'error', message: location.reason });
+        setResultModal(buildAttendanceErrorModal(location.reason));
+        return;
+      }
+      const result = await checkIn(session.id, currentUser, {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        accuracyMeters: location.accuracyMeters,
+      });
+      console.log('[DBG-PRESENSI] attendance.tsx checkIn result', {
+        sessionId: session.id,
+        ok: result.ok,
+        reason: result.reason,
+      });
       setSubmittingSessionId(null);
-      setFeedback({ tone: 'error', message: location.reason });
-      return;
+      const locationDetails = [
+        typeof result.distanceMeters === 'number'
+          ? `Jarak ${Math.round(result.distanceMeters)} meter dari laboratorium`
+          : '',
+        typeof result.radiusMeters === 'number'
+          ? `radius ${Math.round(result.radiusMeters)} meter`
+          : '',
+        typeof result.accuracyMeters === 'number'
+          ? `akurasi ${Math.round(result.accuracyMeters)} meter`
+          : '',
+      ].filter(Boolean).join(', ');
+      setFeedback({
+        tone: result.ok ? 'success' : 'error',
+        message: result.ok
+          ? `Presensi ${session.practicumName} berhasil dicatat.${locationDetails ? ` ${locationDetails}.` : ''}`
+          : result.reason ?? 'Presensi tidak berhasil. Silakan coba lagi.',
+      });
+      setResultModal(
+        result.ok
+          ? buildAttendanceSuccessModal({
+              practicumName: session.practicumName,
+              className: session.className,
+              attendedAtIso: new Date().toISOString(),
+              detail: locationDetails ? `${locationDetails}.` : null,
+            })
+          : buildAttendanceErrorModal(result.reason),
+      );
+    } catch (err) {
+      console.log('[DBG-PRESENSI] attendance.tsx handleConfirmCheckIn THREW', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      setSubmittingSessionId(null);
     }
-    const result = await checkIn(session.id, currentUser, {
-      latitude: location.latitude,
-      longitude: location.longitude,
-      accuracyMeters: location.accuracyMeters,
-    });
-    setSubmittingSessionId(null);
-    const locationDetails = [
-      typeof result.distanceMeters === 'number'
-        ? `Jarak ${Math.round(result.distanceMeters)} meter dari laboratorium`
-        : '',
-      typeof result.radiusMeters === 'number'
-        ? `radius ${Math.round(result.radiusMeters)} meter`
-        : '',
-      typeof result.accuracyMeters === 'number'
-        ? `akurasi ${Math.round(result.accuracyMeters)} meter`
-        : '',
-    ].filter(Boolean).join(', ');
-    setFeedback({
-      tone: result.ok ? 'success' : 'error',
-      message: result.ok
-        ? `Presensi ${session.practicumName} berhasil dicatat.${locationDetails ? ` ${locationDetails}.` : ''}`
-        : result.reason ?? 'Presensi tidak berhasil. Silakan coba lagi.',
-    });
   };
 
   const handleBack = () => {
@@ -889,6 +945,7 @@ export default function PraktikanAttendanceScreen() {
                   || isCancelled
                   || !isOpen
                   || submittingSessionId !== null
+                  || resultModal !== null
                   || missingLaboratory;
 
                 const buttonLabel = alreadyCheckedIn
@@ -998,6 +1055,16 @@ export default function PraktikanAttendanceScreen() {
         confirmLabel="Presensi"
         onCancel={() => setSelectedSession(null)}
         onConfirm={() => void handleConfirmCheckIn()}
+      />
+      <ConfirmationModal
+        visible={resultModal !== null}
+        tone={resultModal?.tone ?? 'default'}
+        title={resultModal?.title ?? ''}
+        message={resultModal?.message ?? ''}
+        confirmLabel={resultModal?.tone === 'success' ? 'OK' : 'Tutup'}
+        hideCancel
+        onCancel={() => setResultModal(null)}
+        onConfirm={() => setResultModal(null)}
       />
     </SafeAreaView>
   );

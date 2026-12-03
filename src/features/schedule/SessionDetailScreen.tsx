@@ -37,6 +37,12 @@ import { closeSession, openSession } from '../../services/sessionControlService'
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import type { MutationResult } from '../../types';
 import { getCourseById } from '../../utils/academic';
+import {
+  buildAttendanceErrorModal,
+  buildAttendanceSuccessModal,
+  canStartAttendanceSubmit,
+  type AttendanceResultModalState,
+} from '../../utils/attendanceFeedback';
 import { createAttendanceLink } from '../../utils/attendanceLink';
 import { createAttendanceQrLink } from '../../utils/attendanceQr';
 import { formatDateLong, formatTime } from '../../utils/format';
@@ -153,6 +159,18 @@ export default function SessionDetailScreen() {
   const rosterOffset = useRef(0);
   const [statusCardSize, setStatusCardSize] = useState({ width: 0, height: 0 });
   const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const [attendanceResultModal, setAttendanceResultModal] = useState<AttendanceResultModalState | null>(null);
+
+  useEffect(() => {
+    console.log('[DBG-PRESENSI] SessionDetailScreen MOUNT', { sessionId });
+    return () => console.log('[DBG-PRESENSI] SessionDetailScreen UNMOUNT', { sessionId });
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (attendanceResultModal) {
+      console.log('[DBG-PRESENSI] SessionDetailScreen attendanceResultModal SET', attendanceResultModal);
+    }
+  }, [attendanceResultModal]);
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -403,7 +421,10 @@ export default function SessionDetailScreen() {
       || enrollmentLoading
       || enrollmentError
       || attendanceResult.loading
-      || submittingAction
+      || !canStartAttendanceSubmit({
+        busy: submittingAction,
+        modalVisible: attendanceResultModal !== null,
+      })
     ) return;
     setActionFeedback(null);
     setPendingAction('checkin');
@@ -429,47 +450,74 @@ export default function SessionDetailScreen() {
       return;
     }
     if (!currentUser || !isEnrolledPraktikan) {
+      const errorText = 'Enrollment sesi ini belum terverifikasi.';
       showActionResult(
-        { ok: false, reason: 'Enrollment sesi ini belum terverifikasi.' },
+        { ok: false, reason: errorText },
         '',
         '',
       );
+      setAttendanceResultModal(buildAttendanceErrorModal(errorText));
       return;
     }
 
     setSubmittingAction(true);
-    const location = await acquireDeviceLocation();
-    if (!location.ok) {
+    console.log('[DBG-PRESENSI] SessionDetailScreen checkin START', { sessionId: session.id });
+    try {
+      const location = await acquireDeviceLocation();
+      console.log('[DBG-PRESENSI] SessionDetailScreen location result', { ok: location.ok });
+      if (!location.ok) {
+        setSubmittingAction(false);
+        showActionResult(
+          { ok: false, reason: location.reason },
+          '',
+          '',
+        );
+        setAttendanceResultModal(buildAttendanceErrorModal(location.reason));
+        return;
+      }
+      const result = await checkIn(session.id, currentUser, {
+        latitude: location.latitude,
+        longitude: location.longitude,
+        accuracyMeters: location.accuracyMeters,
+      });
+      console.log('[DBG-PRESENSI] SessionDetailScreen checkIn result', {
+        sessionId: session.id,
+        ok: result.ok,
+        reason: result.reason,
+      });
       setSubmittingAction(false);
+      const locationDetails = [
+        typeof result.distanceMeters === 'number'
+          ? `Jarak ${Math.round(result.distanceMeters)} meter dari laboratorium`
+          : '',
+        typeof result.radiusMeters === 'number'
+          ? `radius ${Math.round(result.radiusMeters)} meter`
+          : '',
+        typeof result.accuracyMeters === 'number'
+          ? `akurasi ${Math.round(result.accuracyMeters)} meter`
+          : '',
+      ].filter(Boolean).join(', ');
       showActionResult(
-        { ok: false, reason: location.reason },
-        '',
-        '',
+        result,
+        'Presensi berhasil.',
+        result.ok ? locationDetails : '',
       );
-      return;
+      setAttendanceResultModal(
+        result.ok
+          ? buildAttendanceSuccessModal({
+              practicumName: session.practicumName,
+              className: session.className,
+              attendedAtIso: new Date().toISOString(),
+              detail: locationDetails ? `${locationDetails}.` : null,
+            })
+          : buildAttendanceErrorModal(result.reason),
+      );
+    } catch (err) {
+      console.log('[DBG-PRESENSI] SessionDetailScreen checkin THREW', {
+        message: err instanceof Error ? err.message : String(err),
+      });
+      setSubmittingAction(false);
     }
-    const result = await checkIn(session.id, currentUser, {
-      latitude: location.latitude,
-      longitude: location.longitude,
-      accuracyMeters: location.accuracyMeters,
-    });
-    setSubmittingAction(false);
-    const locationDetails = [
-      typeof result.distanceMeters === 'number'
-        ? `Jarak ${Math.round(result.distanceMeters)} meter dari laboratorium`
-        : '',
-      typeof result.radiusMeters === 'number'
-        ? `radius ${Math.round(result.radiusMeters)} meter`
-        : '',
-      typeof result.accuracyMeters === 'number'
-        ? `akurasi ${Math.round(result.accuracyMeters)} meter`
-        : '',
-    ].filter(Boolean).join(', ');
-    showActionResult(
-      result,
-      'Presensi berhasil.',
-      result.ok ? locationDetails : '',
-    );
   };
 
   const handleConfirmCancel = async () => {
@@ -1154,6 +1202,16 @@ export default function SessionDetailScreen() {
         destructive={actionConfirmation?.destructive ?? false}
         onCancel={() => setPendingAction(null)}
         onConfirm={() => void handleConfirmAction()}
+      />
+      <ConfirmationModal
+        visible={attendanceResultModal !== null}
+        tone={attendanceResultModal?.tone ?? 'default'}
+        title={attendanceResultModal?.title ?? ''}
+        message={attendanceResultModal?.message ?? ''}
+        confirmLabel={attendanceResultModal?.tone === 'success' ? 'OK' : 'Tutup'}
+        hideCancel
+        onCancel={() => setAttendanceResultModal(null)}
+        onConfirm={() => setAttendanceResultModal(null)}
       />
       <ConfirmationModal
         visible={cancelRecord !== null}
