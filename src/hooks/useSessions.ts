@@ -7,6 +7,7 @@ import { subscribeToEnrollments } from '../services/enrollmentService';
 import type { SessionStatus } from '../types';
 import { COLLECTIONS, type SessionDoc } from '../types/praktikum';
 import { firestoreDateToIso } from '../utils/firestoreDate';
+import { compareByRecentFirst, markRecentlyCreated } from '../utils/recentOrder';
 import { useAsprakAccess } from './useAsprakAccess';
 
 export type SessionsFilter = {
@@ -192,9 +193,18 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
       };
     }
     if (aslabUid) {
+      let initialized = false;
       const unsubscribe = onSnapshot(
         collection(db, COLLECTIONS.sessions),
         (snapshot) => {
+          if (initialized && typeof snapshot.docChanges === 'function') {
+            snapshot.docChanges().forEach((change) => {
+              if (change.type === 'added') {
+                markRecentlyCreated('sessions', change.doc.id);
+              }
+            });
+          }
+          initialized = true;
           const nextData = snapshot.docs
             .map((document) => {
               const session = document.data() as Omit<SessionDoc, 'id'>;
@@ -210,7 +220,12 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
                 (!courseId || item.courseId === courseId)
                 && (!status || item.status === status),
             )
-            .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+            .sort((a, b) => compareByRecentFirst(
+              'sessions',
+              a,
+              b,
+              (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+            ));
 
           setData(nextData);
           setErrorState(null);
@@ -229,9 +244,18 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
       constraints.push(where('assistantUid', '==', assistantUid));
       constraints.push(where('semesterParity', '==', assistantSemesterParity));
     }
+    let initialized = false;
     const unsubscribe = onSnapshot(
       query(collection(db, COLLECTIONS.sessions), ...constraints),
       (snapshot) => {
+        if (initialized && typeof snapshot.docChanges === 'function') {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'added') {
+              markRecentlyCreated('sessions', change.doc.id);
+            }
+          });
+        }
+        initialized = true;
         const nextData = snapshot.docs
           .map((document) => {
             const session = document.data() as Omit<SessionDoc, 'id'>;
@@ -247,7 +271,12 @@ export function useSessions(filter?: SessionsFilter): UseSessionsResult {
               (!courseId || item.courseId === courseId) &&
               (!status || item.status === status),
           )
-          .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+          .sort((a, b) => compareByRecentFirst(
+            'sessions',
+            a,
+            b,
+            (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+          ));
 
         setData(nextData);
         setErrorState(null);

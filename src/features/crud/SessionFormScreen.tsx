@@ -1,29 +1,35 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { courses } from '../../data/courses';
 import { dosen } from '../../data/dosen';
+import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
 import { useClasses } from '../../hooks/useClasses';
 import { useLaboratories } from '../../hooks/useLaboratories';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import {
   createSession,
+  deleteSession,
   getSessionById,
   updateSession,
   validateSessionInput,
 } from '../../services/practicumService';
+import { colors, fonts, radius, spacing } from '../../theme';
 import type { SessionStatus } from '../../types';
 import type { SessionInput } from '../../types/praktikum';
 import { getEffectiveSessionStatus } from '../../utils/session';
 import {
-  COURSE_OPTIONS,
   LECTURER_OPTIONS,
   addHoursToDateTime,
   combineDateTime,
+  confirmAction,
   fieldForMessage,
   getCourseName,
   getErrorMessage,
   returnToManage,
+  showMessage,
   splitDateTimeInput,
   toLecturerId,
   todayDateValue,
@@ -55,6 +61,9 @@ const SESSION_FIELDS: { field: SessionField; prefix: string }[] = [
 
 export default function SessionFormScreen() {
   const authSession = useAuthSession();
+  const isAslab = authSession?.status === 'authenticated' && authSession.profile.role === 'aslab';
+  const aslabUid = isAslab ? authSession.profile.uid : null;
+  const courseCatalog = useAslabCourseCatalog(aslabUid);
   const parity = authSession?.status === 'authenticated' && authSession.profile.role === 'asisten'
     ? authSession.profile.assistantSemesterParity
     : undefined;
@@ -84,6 +93,7 @@ export default function SessionFormScreen() {
   const [errors, setErrors] = useState<Partial<Record<SessionField, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!id) return;
@@ -125,13 +135,17 @@ export default function SessionFormScreen() {
     };
   }, [id]);
 
-  const selectedCourse = courses.find((course) => course.id === courseId);
+  const realtimeCourses = courseCatalog.data.length > 0 ? courseCatalog.data : courses;
+  const selectedCourse = realtimeCourses.find((course) => course.id === courseId);
   const selectedClass = classes.data.find((classDoc) => classDoc.id === classId);
   const selectedLecturer = dosen.find((lecturer) => lecturer.id === lecturerId);
-  const courseOptions = COURSE_OPTIONS.filter((option) => {
-    const course = courses.find((item) => item.id === option.value);
-    return parity && course && (course.semester % 2 === 1 ? 'ganjil' : 'genap') === parity;
-  });
+  const courseOptions = realtimeCourses
+    .filter((course) => !parity || (course.semester % 2 === 1 ? 'ganjil' : 'genap') === parity)
+    .map((course) => ({
+      label: course.name,
+      description: `Semester ${course.semester}`,
+      value: course.id,
+    }));
 
   const availableClasses = courseId
     ? classes.data.filter((classDoc) => classDoc.courseId === courseId)
@@ -306,6 +320,31 @@ export default function SessionFormScreen() {
     }
   };
 
+  const handleDelete = () => {
+    if (!id || !isAslab || editBlocked || submitting || deleting) {
+      return;
+    }
+    const label = selectedCourse?.name ?? practicumName ?? 'sesi ini';
+    confirmAction({
+      title: 'Hapus sesi?',
+      message: `Sesi ${label}${selectedClass ? ` (Kelas ${selectedClass.className})` : ''} akan dihapus permanen beserta data terkaitnya.`,
+      confirmLabel: 'Hapus Sesi',
+      onConfirm: () => {
+        setDeleting(true);
+        void deleteSession(id)
+          .then(() => {
+            returnToManage();
+          })
+          .catch((error: unknown) => {
+            showMessage('Gagal menghapus sesi', getErrorMessage(error));
+          })
+          .finally(() => {
+            setDeleting(false);
+          });
+      },
+    });
+  };
+
   if (!ready) {
     return <FormLoadingScreen title={isEdit ? 'Pindah Sesi' : 'Tambah Sesi'} />;
   }
@@ -318,7 +357,7 @@ export default function SessionFormScreen() {
         void handleSubmit();
       }}
       submitting={submitting}
-      submitDisabled={editBlocked}
+      submitDisabled={editBlocked || deleting}
       formError={formError}
     >
       {isEdit ? (
@@ -423,6 +462,25 @@ export default function SessionFormScreen() {
         error={errors.endsAt}
       />
 
+      {isEdit && isAslab && !editBlocked ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Hapus Sesi"
+          disabled={submitting || deleting}
+          onPress={handleDelete}
+          style={({ pressed }) => [
+            styles.deleteButton,
+            (submitting || deleting) && styles.deleteButtonDisabled,
+            pressed && !submitting && !deleting && styles.deleteButtonPressed,
+          ]}
+        >
+          <Ionicons name="trash-outline" size={17} color={colors.danger} />
+          <Text style={styles.deleteButtonText}>
+            {deleting ? 'Menghapus Sesi...' : 'Hapus Sesi'}
+          </Text>
+        </Pressable>
+      ) : null}
+
       <OptionPicker
         visible={coursePickerVisible}
         title="Pilih Mata Kuliah"
@@ -461,3 +519,29 @@ export default function SessionFormScreen() {
     </FormScaffold>
   );
 }
+
+const styles = StyleSheet.create({
+  deleteButton: {
+    minHeight: 46,
+    marginTop: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.dangerBg,
+    backgroundColor: colors.dangerBg,
+  },
+  deleteButtonDisabled: {
+    opacity: 0.6,
+  },
+  deleteButtonPressed: {
+    opacity: 0.85,
+  },
+  deleteButtonText: {
+    color: colors.danger,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+});

@@ -15,9 +15,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import BottomNav from '../../components/BottomNav';
 import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
 import { useAslabDashboard } from '../../hooks/useAslabDashboard';
-import { getAslabClasses, type AslabClassLabel } from '../../services/aslabService';
+import { useClasses } from '../../hooks/useClasses';
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { ScheduleDoc, SessionDoc } from '../../types/praktikum';
+import { compareByRecentFirst } from '../../utils/recentOrder';
 import { getEffectiveSessionStatus } from '../../utils/session';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import { manageHref } from '../crud/crud.utils';
@@ -47,36 +48,27 @@ export default function AslabSchedulesScreen() {
   const aslabUid = profile?.role === 'aslab' ? profile.uid : null;
   const dashboard = useAslabDashboard(aslabUid);
   const courseCatalog = useAslabCourseCatalog(aslabUid);
+  const classesResult = useClasses();
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<ScheduleTab>('mingguan');
-  const [classLabels, setClassLabels] = useState<AslabClassLabel[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   useFocusEffect(useCallback(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
-    let active = true;
-    if (aslabUid) {
-      void getAslabClasses()
-        .then((data) => {
-          if (active) setClassLabels(data);
-        })
-        .catch(() => undefined);
-    }
     return () => {
-      active = false;
       clearInterval(timer);
     };
-  }, [aslabUid]));
+  }, []));
 
   const courseNameById = useMemo(
     () => new Map(courseCatalog.data.map((course) => [course.id, course.name])),
     [courseCatalog.data],
   );
   const classNameById = useMemo(
-    () => new Map(classLabels.map((item) => [item.id, item.className])),
-    [classLabels],
+    () => new Map(classesResult.data.map((item) => [item.id, item.className])),
+    [classesResult.data],
   );
   const labNameById = useMemo(
     () => new Map(dashboard.laboratories.map((lab) => [lab.id, lab.name])),
@@ -98,7 +90,12 @@ export default function AslabSchedulesScreen() {
       .filter((schedule) => visibleLabIds.has(schedule.laboratoryId ?? '')
         && (!selectedCourseId || schedule.courseId === selectedCourseId)
         && (selectedDay === null || schedule.dayOfWeek === selectedDay))
-      .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime)),
+      .sort((a, b) => compareByRecentFirst(
+        'schedules',
+        a,
+        b,
+        (left, right) => left.dayOfWeek - right.dayOfWeek || left.startTime.localeCompare(right.startTime),
+      )),
     [dashboard.schedules, selectedCourseId, selectedDay, visibleLabIds],
   );
 
@@ -110,7 +107,12 @@ export default function AslabSchedulesScreen() {
       byDay.set(schedule.dayOfWeek, list);
     }
     return [...byDay.entries()]
-      .sort(([a], [b]) => a - b)
+      .sort(([, aSchedules], [, bSchedules]) => compareByRecentFirst(
+        'schedules',
+        aSchedules[0],
+        bSchedules[0],
+        (left, right) => left.dayOfWeek - right.dayOfWeek,
+      ))
       .map(([day, schedules]) => ({ day, schedules }));
   }, [visibleSchedules]);
 
@@ -123,14 +125,24 @@ export default function AslabSchedulesScreen() {
   const activeSessions = useMemo(
     () => visibleSessions
       .filter((session) => session.status === 'dibuka')
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      )),
     [visibleSessions],
   );
 
   const upcomingSessions = useMemo(
     () => visibleSessions
       .filter((session) => session.status === 'terjadwal' && Date.parse(session.startsAt) >= now)
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      )),
     [now, visibleSessions],
   );
 

@@ -26,6 +26,7 @@ import { setLaboratoryActive } from '../../services/laboratoryService';
 import type { LaboratoryDoc } from '../../types/praktikum';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { formatDateShort, formatTimeRange } from '../../utils/format';
+import { compareByRecentFirst } from '../../utils/recentOrder';
 import CrudCard from './CrudCard';
 import {
   DAY_LABELS,
@@ -91,7 +92,12 @@ export default function ManageScreen() {
           item.lecturer ?? '',
         ].some((value) => value.toLocaleLowerCase('id-ID').includes(needle));
       })
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      ));
   }, [scheduledSessions, sessionQuery]);
 
   const resetSessionFilters = () => {

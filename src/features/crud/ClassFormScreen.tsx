@@ -2,6 +2,7 @@ import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 
 import { courses } from '../../data/courses';
+import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
 import { useAuthSession } from '../auth/AuthSessionContext';
 import {
   createClass,
@@ -11,7 +12,6 @@ import {
 } from '../../services/practicumService';
 import type { ClassInput } from '../../types/praktikum';
 import {
-  COURSE_OPTIONS,
   fieldForMessage,
   getErrorMessage,
   returnToManage,
@@ -34,6 +34,10 @@ const CLASS_FIELDS: { field: ClassField; prefix: string }[] = [
 
 export default function ClassFormScreen() {
   const authSession = useAuthSession();
+  const aslabUid = authSession?.status === 'authenticated' && authSession.profile.role === 'aslab'
+    ? authSession.profile.uid
+    : null;
+  const courseCatalog = useAslabCourseCatalog(aslabUid);
   const parity = authSession?.status === 'authenticated' && authSession.profile.role === 'asisten'
     ? authSession.profile.assistantSemesterParity
     : undefined;
@@ -77,11 +81,15 @@ export default function ClassFormScreen() {
     };
   }, [id]);
 
-  const selectedCourse = courses.find((course) => course.id === courseId);
-  const courseOptions = COURSE_OPTIONS.filter((option) => {
-    const course = courses.find((item) => item.id === option.value);
-    return parity && course && (course.semester % 2 === 1 ? 'ganjil' : 'genap') === parity;
-  });
+  const realtimeCourses = courseCatalog.data.length > 0 ? courseCatalog.data : courses;
+  const selectedCourse = realtimeCourses.find((course) => course.id === courseId);
+  const courseOptions = realtimeCourses
+    .filter((course) => !parity || (course.semester % 2 === 1 ? 'ganjil' : 'genap') === parity)
+    .map((course) => ({
+      label: course.name,
+      description: `Semester ${course.semester}`,
+      value: course.id,
+    }));
 
   const handleSubmit = async () => {
     setErrors({});

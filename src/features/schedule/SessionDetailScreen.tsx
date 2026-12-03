@@ -34,6 +34,7 @@ import {
 } from '../../services/attendanceService';
 import type { EnrollmentRecord } from '../../services/enrollmentService';
 import { closeSession, openSession } from '../../services/sessionControlService';
+import { deleteSession } from '../../services/practicumService';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import type { MutationResult } from '../../types';
 import { getCourseById } from '../../utils/academic';
@@ -54,7 +55,7 @@ import {
   type AttendanceMonitorFilter,
 } from '../assistant/lateAttendance.utils';
 import { useAuthSession } from '../auth/AuthSessionContext';
-import { manageHref } from '../crud/crud.utils';
+import { confirmAction, getErrorMessage, manageHref, showMessage } from '../crud/crud.utils';
 import { FINE_STATUS_LABELS, type Fine } from '../payment/payment.types';
 import { formatRupiah } from '../payment/payment.utils';
 
@@ -160,6 +161,7 @@ export default function SessionDetailScreen() {
   const [statusCardSize, setStatusCardSize] = useState({ width: 0, height: 0 });
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [attendanceResultModal, setAttendanceResultModal] = useState<AttendanceResultModalState | null>(null);
+  const [deletingSession, setDeletingSession] = useState(false);
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -521,6 +523,30 @@ export default function SessionDetailScreen() {
   const handleRequestCancel = (record: AttendanceRecord, reason: string) => {
     setCancelRecord(record);
     setCancelReason(reason);
+  };
+
+  const handleDeleteSession = () => {
+    if (!session || deletingSession || profile?.role !== 'aslab' || effectiveStatus !== 'terjadwal') {
+      return;
+    }
+    confirmAction({
+      title: 'Hapus sesi?',
+      message: `Sesi ${session.practicumName} (Kelas ${session.className}) akan dihapus permanen beserta data terkaitnya.`,
+      confirmLabel: 'Hapus Sesi',
+      onConfirm: () => {
+        setDeletingSession(true);
+        void deleteSession(session.id)
+          .then(() => {
+            handleBack();
+          })
+          .catch((error: unknown) => {
+            showMessage('Gagal menghapus sesi', getErrorMessage(error));
+          })
+          .finally(() => {
+            setDeletingSession(false);
+          });
+      },
+    });
   };
 
   const shareAttendanceLink = async () => {
@@ -1158,20 +1184,38 @@ export default function SessionDetailScreen() {
               </Pressable>
             ) : null}
             {profile?.role === 'aslab' && effectiveStatus === 'terjadwal' ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Pindah Sesi"
-                onPress={() =>
-                  router.push(manageHref('/assistant/manage/session-form', session.id))
-                }
-                style={({ pressed }) => [
-                  styles.moveScheduleButton,
-                  pressed ? styles.mainActionPressed : null,
-                ]}
-              >
-                <Ionicons name="calendar-outline" size={18} color={colors.primaryDark} />
-                <Text style={styles.moveScheduleText}>Pindah Sesi</Text>
-              </Pressable>
+              <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Pindah Sesi"
+                  disabled={deletingSession}
+                  onPress={() =>
+                    router.push(manageHref('/assistant/manage/session-form', session.id))
+                  }
+                  style={({ pressed }) => [
+                    styles.moveScheduleButton,
+                    pressed ? styles.mainActionPressed : null,
+                  ]}
+                >
+                  <Ionicons name="calendar-outline" size={18} color={colors.primaryDark} />
+                  <Text style={styles.moveScheduleText}>Pindah Sesi</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Hapus Sesi"
+                  disabled={deletingSession}
+                  onPress={handleDeleteSession}
+                  style={({ pressed }) => [
+                    styles.deleteSessionButton,
+                    pressed ? styles.mainActionPressed : null,
+                  ]}
+                >
+                  <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                  <Text style={styles.deleteSessionText}>
+                    {deletingSession ? 'Menghapus Sesi...' : 'Hapus Sesi'}
+                  </Text>
+                </Pressable>
+              </>
             ) : null}
           </View>
         </>
@@ -1766,6 +1810,24 @@ const styles = StyleSheet.create({
   },
   moveScheduleText: {
     color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 13,
+  },
+  deleteSessionButton: {
+    minHeight: 44,
+    marginTop: spacing.sm,
+    paddingHorizontal: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: colors.dangerBg,
+    backgroundColor: colors.dangerBg,
+  },
+  deleteSessionText: {
+    color: colors.danger,
     fontFamily: fonts.bold,
     fontSize: 13,
   },
