@@ -147,11 +147,6 @@ export default function PraktikanHomeScreen() {
       }));
   }, [attendanceResult.data, sessionResult.data]);
 
-  useEffect(() => {
-    console.log('[DBG-PRESENSI] PraktikanHomeScreen MOUNT');
-    return () => console.log('[DBG-PRESENSI] PraktikanHomeScreen UNMOUNT');
-  }, []);
-
   const handleOpenSchedule = () => router.replace('/schedule/schedules' as Href);
   const handleOpenSessions = () => router.push('/schedule');
   const handleOpenPermit = () => router.push('/praktikan/permit');
@@ -162,7 +157,6 @@ export default function PraktikanHomeScreen() {
     router.push({ pathname: '/schedule/[id]', params: { id: sessionId } });
   };
   const handleOpenPresensi = (sessionId: string) => {
-    console.log('[DBG-PRESENSI] PraktikanHomeScreen handleOpenPresensi -> /schedule/[id]', { sessionId });
     handleOpenSession(sessionId);
   };
 

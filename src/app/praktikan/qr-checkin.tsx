@@ -32,17 +32,6 @@ export default function PractikanQrCheckinScreen() {
   const [resultModal, setResultModal] = useState<AttendanceResultModalState | null>(null);
 
   useEffect(() => {
-    console.log('[DBG-PRESENSI] qr-checkin.tsx MOUNT', { sessionId });
-    return () => console.log('[DBG-PRESENSI] qr-checkin.tsx UNMOUNT', { sessionId });
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (resultModal) {
-      console.log('[DBG-PRESENSI] qr-checkin.tsx resultModal SET', resultModal);
-    }
-  }, [resultModal]);
-
-  useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
@@ -84,12 +73,6 @@ export default function PractikanQrCheckinScreen() {
         }
         const result = await submitQrAttendance(sessionId, qrPayload, {
           latitude: location.latitude, longitude: location.longitude, accuracyMeters: location.accuracyMeters,
-        });
-        console.log('[DBG-PRESENSI] qr-checkin.tsx submitQrAttendance result', {
-          sessionId,
-          ok: result.ok,
-          reason: result.reason,
-          active,
         });
         if (!result.ok) {
           const errorText = result.reason ?? 'Presensi QR ditolak.';

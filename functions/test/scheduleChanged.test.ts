@@ -10,6 +10,7 @@ const before = {
   startTime: '08:00',
   endTime: '10:00',
   room: 'Lab A',
+  laboratoryId: 'lab-a',
 };
 
 test('scheduleChanged mengirim ke kelas lama dan baru', async () => {
@@ -85,4 +86,23 @@ test('scheduleChanged mencatat error dan tidak melempar ulang', async () => {
 
   assert.equal(mocks.errorMessages.length, 1);
   assert.equal(mocks.errorMessages[0].includes('enrollment boom'), true);
+});
+
+test('scheduleChanged mengirim notifikasi saat laboratoryId berubah', async () => {
+  const mocks = createDepsMock({
+    enrollments: { c1: [{ classId: 'c1', praktikanId: 'u1' }] },
+  });
+  const after = { ...before, laboratoryId: 'lab-b' };
+
+  await handleScheduleChanged(
+    { scheduleId: 'sch-1', change: { before, after } },
+    mocks.deps,
+  );
+
+  assert.equal(mocks.sentMessages.length, 1);
+  assert.equal(mocks.sentMessages[0].notification.body, 'k1: Laboratorium berubah.');
+  assert.deepEqual(mocks.sentMessages[0].data, {
+    type: 'schedule_changed',
+    scheduleId: 'sch-1',
+  });
 });

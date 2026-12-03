@@ -160,17 +160,6 @@ export default function SessionDetailScreen() {
   const [statusCardSize, setStatusCardSize] = useState({ width: 0, height: 0 });
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [attendanceResultModal, setAttendanceResultModal] = useState<AttendanceResultModalState | null>(null);
-
-  useEffect(() => {
-    console.log('[DBG-PRESENSI] SessionDetailScreen MOUNT', { sessionId });
-    return () => console.log('[DBG-PRESENSI] SessionDetailScreen UNMOUNT', { sessionId });
-  }, [sessionId]);
-
-  useEffect(() => {
-    if (attendanceResultModal) {
-      console.log('[DBG-PRESENSI] SessionDetailScreen attendanceResultModal SET', attendanceResultModal);
-    }
-  }, [attendanceResultModal]);
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(Date.now()), 30_000);
     return () => clearInterval(timer);
@@ -383,7 +372,7 @@ export default function SessionDetailScreen() {
       router.back();
       return;
     }
-    router.replace('/schedule/schedules');
+    router.replace(profile?.role === 'aslab' ? '/aslab/schedules' : '/schedule/schedules');
   };
 
   const showActionResult = (
@@ -461,10 +450,8 @@ export default function SessionDetailScreen() {
     }
 
     setSubmittingAction(true);
-    console.log('[DBG-PRESENSI] SessionDetailScreen checkin START', { sessionId: session.id });
     try {
       const location = await acquireDeviceLocation();
-      console.log('[DBG-PRESENSI] SessionDetailScreen location result', { ok: location.ok });
       if (!location.ok) {
         setSubmittingAction(false);
         showActionResult(
@@ -479,11 +466,6 @@ export default function SessionDetailScreen() {
         latitude: location.latitude,
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
-      });
-      console.log('[DBG-PRESENSI] SessionDetailScreen checkIn result', {
-        sessionId: session.id,
-        ok: result.ok,
-        reason: result.reason,
       });
       setSubmittingAction(false);
       const locationDetails = [
@@ -512,11 +494,11 @@ export default function SessionDetailScreen() {
             })
           : buildAttendanceErrorModal(result.reason),
       );
-    } catch (err) {
-      console.log('[DBG-PRESENSI] SessionDetailScreen checkin THREW', {
-        message: err instanceof Error ? err.message : String(err),
-      });
+    } catch {
+      const errorText = 'Presensi tidak berhasil diproses. Silakan coba lagi.';
       setSubmittingAction(false);
+      showActionResult({ ok: false, reason: errorText }, '', '');
+      setAttendanceResultModal(buildAttendanceErrorModal(errorText));
     }
   };
 
@@ -1178,7 +1160,7 @@ export default function SessionDetailScreen() {
             {profile?.role === 'aslab' && effectiveStatus === 'terjadwal' ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Pindah Jadwal Sesi"
+                accessibilityLabel="Pindah Sesi"
                 onPress={() =>
                   router.push(manageHref('/assistant/manage/session-form', session.id))
                 }
@@ -1188,7 +1170,7 @@ export default function SessionDetailScreen() {
                 ]}
               >
                 <Ionicons name="calendar-outline" size={18} color={colors.primaryDark} />
-                <Text style={styles.moveScheduleText}>Pindah Jadwal Sesi</Text>
+                <Text style={styles.moveScheduleText}>Pindah Sesi</Text>
               </Pressable>
             ) : null}
           </View>

@@ -613,6 +613,7 @@ export const cancelAttendance = onCall(async (request) => {
 });
 export { permitResult } from './permitResult';
 export { scheduleChanged } from './scheduleChanged';
+export { sessionChanged } from './sessionChanged';
 export { sessionOpened } from './sessionOpened';
 export { openSession, closeSession } from './sessionControl';
 export { syncAsprakAccess } from './asprakAccess';

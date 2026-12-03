@@ -118,7 +118,7 @@ export default function ScheduleDetailScreen() {
     || classResult.loading;
   const error = scheduleError ?? classResult.error ?? sessionResult.error;
 
-  const handleBack = () => goBackOr(router, '/schedule');
+  const handleBack = () => goBackOr(router, role === 'aslab' ? '/aslab/schedules' : '/schedule');
 
   const title = schedule
     ? getCourseById(schedule.courseId)?.name ?? classDoc?.className ?? 'Detail Jadwal'
@@ -220,7 +220,7 @@ export default function ScheduleDetailScreen() {
                     {role === 'aslab' && getEffectiveSessionStatus(session, now) === 'terjadwal' ? (
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={`Pindah jadwal ${session.practicumName}`}
+                        accessibilityLabel={`Pindah sesi ${session.practicumName}`}
                         onPress={() =>
                           router.push(
                             manageHref('/assistant/manage/session-form', session.id),
@@ -236,7 +236,7 @@ export default function ScheduleDetailScreen() {
                           size={15}
                           color={colors.primaryDark}
                         />
-                        <Text style={styles.moveScheduleText}>Pindah Jadwal</Text>
+                        <Text style={styles.moveScheduleText}>Pindah Sesi</Text>
                         <Ionicons
                           name="chevron-forward"
                           size={15}

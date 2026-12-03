@@ -188,17 +188,6 @@ export default function PraktikanAttendanceScreen() {
   const [resultModal, setResultModal] = useState<AttendanceResultModalState | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  useEffect(() => {
-    console.log('[DBG-PRESENSI] attendance.tsx MOUNT', { linkedSessionId });
-    return () => console.log('[DBG-PRESENSI] attendance.tsx UNMOUNT', { linkedSessionId });
-  }, [linkedSessionId]);
-
-  useEffect(() => {
-    if (resultModal) {
-      console.log('[DBG-PRESENSI] attendance.tsx resultModal SET', resultModal);
-    }
-  }, [resultModal]);
-
   const [scanLineAnim] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
@@ -422,11 +411,6 @@ export default function PraktikanAttendanceScreen() {
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
       });
-      console.log('[DBG-PRESENSI] attendance.tsx QR submitQrAttendance result', {
-        sessionId: matchedSession.id,
-        ok: qrResult.ok,
-        reason: qrResult.reason,
-      });
       setQrBusy(false);
       if (qrResult.ok) {
         const locationSummary = [
@@ -498,11 +482,9 @@ export default function PraktikanAttendanceScreen() {
     }
     setSelectedSession(null);
     setSubmittingSessionId(session.id);
-    console.log('[DBG-PRESENSI] attendance.tsx handleConfirmCheckIn START', { sessionId: session.id });
 
     try {
       const location = await acquireDeviceLocation();
-      console.log('[DBG-PRESENSI] attendance.tsx location result', { ok: location.ok });
       if (!location.ok) {
         setSubmittingSessionId(null);
         setFeedback({ tone: 'error', message: location.reason });
@@ -513,11 +495,6 @@ export default function PraktikanAttendanceScreen() {
         latitude: location.latitude,
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
-      });
-      console.log('[DBG-PRESENSI] attendance.tsx checkIn result', {
-        sessionId: session.id,
-        ok: result.ok,
-        reason: result.reason,
       });
       setSubmittingSessionId(null);
       const locationDetails = [
@@ -547,11 +524,11 @@ export default function PraktikanAttendanceScreen() {
             })
           : buildAttendanceErrorModal(result.reason),
       );
-    } catch (err) {
-      console.log('[DBG-PRESENSI] attendance.tsx handleConfirmCheckIn THREW', {
-        message: err instanceof Error ? err.message : String(err),
-      });
+    } catch {
+      const errorText = 'Presensi tidak berhasil diproses. Silakan coba lagi.';
       setSubmittingSessionId(null);
+      setFeedback({ tone: 'error', message: errorText });
+      setResultModal(buildAttendanceErrorModal(errorText));
     }
   };
 
