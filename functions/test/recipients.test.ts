@@ -3,18 +3,21 @@ import test from 'node:test';
 import {
   SCHEDULE_TRIGGER_FIELDS,
   changedScheduleFields,
+  changedSessionRescheduleFields,
   collectEnrollmentUids,
   collectFineRecipientUid,
   collectPaymentRecipientUid,
   collectPermitRecipientUid,
   collectScheduleRecipientUids,
   describeScheduleChanges,
+  describeSessionRescheduleChanges,
   getPaymentNotificationEvent,
   getPermitResultStatus,
   isFineCreatedChange,
   isPermitResultChange,
   isScheduleChangedTrigger,
   isSessionOpenedChange,
+  isSessionRescheduled,
   type FirestoreData,
 } from '../src/recipients';
 
@@ -41,6 +44,7 @@ test('predikat jadwal hanya memeriksa field yang ditentukan', () => {
     startTime: '08:00',
     endTime: '10:00',
     room: 'Lab A',
+    laboratoryId: 'lab-a',
   };
 
   assert.deepEqual(changedScheduleFields({ before, after: { ...before } }), []);
@@ -53,7 +57,55 @@ test('predikat jadwal hanya memeriksa field yang ditentukan', () => {
     assert.equal(isScheduleChangedTrigger({ before, after }), true);
   }
 
-  assert.deepEqual(describeScheduleChanges(['classId', 'room']), ['Kelas berubah', 'Ruangan berubah']);
+  assert.deepEqual(
+    describeScheduleChanges(['classId', 'room', 'laboratoryId']),
+    ['Kelas berubah', 'Ruangan berubah', 'Laboratorium berubah'],
+  );
+});
+
+test('predikat pindah sesi memeriksa status terjadwal, normalisasi timestamp, dan mengabaikan scheduleId', () => {
+  const before: FirestoreData = {
+    status: 'terjadwal',
+    startsAt: '2026-12-10T01:00:00.000Z',
+    endsAt: '2026-12-10T03:00:00.000Z',
+    laboratoryId: 'lab-1',
+    scheduleId: 'sch-1',
+  };
+
+  assert.equal(
+    isSessionRescheduled({
+      before,
+      after: {
+        ...before,
+        startsAt: { toMillis: () => Date.parse('2026-12-10T01:00:00.000Z') },
+        endsAt: new Date('2026-12-10T03:00:00.000Z'),
+        scheduleId: 'sch-2',
+      },
+    }),
+    false,
+  );
+  assert.equal(
+    isSessionRescheduled({
+      before,
+      after: { ...before, status: 'dibuka', startsAt: '2026-12-11T01:00:00.000Z' },
+    }),
+    false,
+  );
+  assert.deepEqual(
+    changedSessionRescheduleFields({
+      before,
+      after: {
+        ...before,
+        startsAt: '2026-12-11T01:00:00.000Z',
+        laboratoryId: 'lab-2',
+      },
+    }),
+    ['startsAt', 'laboratoryId'],
+  );
+  assert.deepEqual(
+    describeSessionRescheduleChanges(['startsAt', 'endsAt', 'laboratoryId']),
+    ['Waktu mulai berubah', 'Waktu selesai berubah', 'Laboratorium berubah'],
+  );
 });
 
 test('enrollment per classId menghasilkan uid unik dan melewati yang nonaktif', () => {

@@ -75,6 +75,7 @@ function loadLogic() {
     return {
       admin: require('../lib/src/admin.js'),
       session: require('../lib/src/sessionOpened.js'),
+      sessionChanged: require('../lib/src/sessionChanged.js'),
       schedule: require('../lib/src/scheduleChanged.js'),
       permit: require('../lib/src/permitResult.js'),
     };
@@ -164,6 +165,15 @@ async function main() {
       label: 'sessionOpened',
       metrics: makeMetrics(),
       run: (id, change, deps) => logic.session.handleSessionOpened(
+        { sessionId: id, change },
+        deps,
+      ),
+    },
+    {
+      collection: 'sessions',
+      label: 'sessionChanged',
+      metrics: makeMetrics(),
+      run: (id, change, deps) => logic.sessionChanged.handleSessionChanged(
         { sessionId: id, change },
         deps,
       ),
