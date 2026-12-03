@@ -20,6 +20,7 @@ import { dosen } from "../data/dosen";
 import type { SessionStatus } from "../types";
 import { firestoreDateToIso, isoToFirestoreDate } from "../utils/firestoreDate";
 import { markRecentlyCreated } from "../utils/recentOrder";
+import { schedulesOverlap } from "./distributionService";
 import {
   COLLECTIONS,
   type ClassDoc,
@@ -433,6 +434,64 @@ export async function getAllClasses(): Promise<ClassDoc[]> {
   });
 }
 
+async function assertNoAssistantScheduleConflict(
+  input: ScheduleInput,
+  excludeScheduleId?: string,
+): Promise<void> {
+  const classAspraksSnap = await getDocs(
+    query(collection(db, COLLECTIONS.asprakAssignments), where("classId", "==", input.classId)),
+  );
+  const activeUids = new Set<string>();
+  classAspraksSnap.docs.forEach((item) => {
+    const data = item.data();
+    if (data.active === false) return;
+    if (typeof data.uid === "string" && data.uid.trim()) {
+      activeUids.add(data.uid.trim());
+    }
+  });
+  if (activeUids.size === 0) return;
+
+  const otherClassIds = new Set<string>();
+  const uidAssignmentSnaps = await Promise.all(
+    [...activeUids].map((uid) =>
+      getDocs(query(collection(db, COLLECTIONS.asprakAssignments), where("uid", "==", uid))),
+    ),
+  );
+  uidAssignmentSnaps.forEach((snap) => {
+    snap.docs.forEach((item) => {
+      const data = item.data();
+      if (data.active === false) return;
+      const classIds = Array.isArray(data.classIds)
+        ? data.classIds.filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+        : typeof data.classId === "string" && data.classId.trim()
+          ? [data.classId.trim()]
+          : [];
+      for (const otherClassId of classIds) {
+        if (otherClassId !== input.classId) {
+          otherClassIds.add(otherClassId);
+        }
+      }
+    });
+  });
+  if (otherClassIds.size === 0) return;
+
+  const otherScheduleSnaps = await Promise.all(
+    [...otherClassIds].map((otherClassId) =>
+      getDocs(query(collection(db, COLLECTIONS.schedules), where("classId", "==", otherClassId))),
+    ),
+  );
+  for (const snap of otherScheduleSnaps) {
+    for (const item of snap.docs) {
+      if (excludeScheduleId && item.id === excludeScheduleId) continue;
+      if (schedulesOverlap(input, item.data())) {
+        throw new Error(
+          "Jadwal bentrok dengan kelas lain yang diampu asisten pada hari dan jam yang sama.",
+        );
+      }
+    }
+  }
+}
+
 export async function createSchedule(
   input: ScheduleInput,
 ): Promise<ScheduleDoc> {
@@ -451,6 +510,7 @@ export async function createSchedule(
       );
     }
     const laboratoryId = await resolveLaboratoryForCourse(input.laboratoryId, classDoc.courseId);
+    await assertNoAssistantScheduleConflict(input);
     const payload: ScheduleInput = {
       ...input,
       laboratoryId,
@@ -485,6 +545,7 @@ export async function updateSchedule(
       );
     }
     const laboratoryId = await resolveLaboratoryForCourse(input.laboratoryId, classDoc.courseId);
+    await assertNoAssistantScheduleConflict(input, id);
     const payload: ScheduleInput = {
       ...input,
       laboratoryId,

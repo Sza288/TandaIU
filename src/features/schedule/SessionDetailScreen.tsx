@@ -392,6 +392,7 @@ export default function SessionDetailScreen() {
   const handleAssistantAction = () => {
     if (!session || submittingAction) return;
     if (session.status === 'terjadwal') {
+      if (!withinAttendanceWindow) return;
       setActionFeedback(null);
       setPendingAction('open');
       return;
@@ -613,7 +614,7 @@ export default function SessionDetailScreen() {
   const actionDisabled = !session
     || activeRole === null
     || submittingAction
-    || (isAssistant && (session.status === 'ditutup' || (session.status === 'terjadwal' && attendanceWindowElapsed)))
+    || (isAssistant && (session.status === 'ditutup' || (session.status === 'terjadwal' && !withinAttendanceWindow)))
     || (!isAssistant && (
       !activePraktikanId
       || enrollmentLoading
@@ -631,7 +632,9 @@ export default function SessionDetailScreen() {
       ? session?.status === 'terjadwal'
         ? attendanceWindowElapsed
           ? 'Sudah melewati jam presensi.'
-          : 'Buka sesi saat praktikum dimulai.'
+          : !withinAttendanceWindow
+            ? 'Sesi hanya dapat dibuka saat jam praktikum berlangsung.'
+            : 'Buka sesi saat praktikum dimulai.'
         : session?.status === 'dibuka'
           ? attendanceWindowElapsed
             ? 'Sudah melewati jam presensi.'

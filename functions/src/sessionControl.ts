@@ -110,6 +110,9 @@ export async function handleOpenSession(
     if (startsAt === null || endsAt === null || endsAt <= startsAt) {
       reject('failed-precondition', 'Waktu sesi praktikum tidak valid.');
     }
+    if (nowMs < startsAt) {
+      reject('failed-precondition', 'Sesi hanya dapat dibuka saat jam praktikum berlangsung.');
+    }
     if (endsAt <= nowMs) {
       reject('failed-precondition', 'Sesi yang waktunya sudah berakhir tidak dapat dibuka.');
     }

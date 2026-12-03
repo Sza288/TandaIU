@@ -361,6 +361,77 @@ export async function transferMultiplePraktikansBetweenClasses(args: {
   return { succeeded, failed };
 }
 
+type ScheduleTimeSlot = {
+  dayOfWeek?: unknown;
+  startTime?: unknown;
+  endTime?: unknown;
+};
+
+function clockToMinutes(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const hours = Number(match[1]);
+  const minutes = Number(match[2]);
+  if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return null;
+  return hours * 60 + minutes;
+}
+
+export function schedulesOverlap(a: ScheduleTimeSlot, b: ScheduleTimeSlot): boolean {
+  if (typeof a.dayOfWeek !== 'number' || typeof b.dayOfWeek !== 'number') return false;
+  if (a.dayOfWeek !== b.dayOfWeek) return false;
+  const startA = clockToMinutes(a.startTime);
+  const endA = clockToMinutes(a.endTime);
+  const startB = clockToMinutes(b.startTime);
+  const endB = clockToMinutes(b.endTime);
+  if (startA === null || endA === null || startB === null || endB === null) return false;
+  return startA < endB && startB < endA;
+}
+
+async function assertNoAsprakScheduleConflict(args: {
+  uid: string;
+  targetClassId: string;
+  excludeClassId?: string;
+}): Promise<void> {
+  const { uid, targetClassId, excludeClassId } = args;
+  const [asprakAssignmentsSnap, targetSchedulesSnap] = await Promise.all([
+    getDocs(query(collection(db, COLLECTIONS.asprakAssignments), where('uid', '==', uid))),
+    getDocs(query(collection(db, COLLECTIONS.schedules), where('classId', '==', targetClassId))),
+  ]);
+
+  const targetSchedules = targetSchedulesSnap.docs.map((item) => item.data());
+  if (targetSchedules.length === 0) return;
+
+  const otherClassIds = new Set<string>();
+  asprakAssignmentsSnap.docs.forEach((item) => {
+    const mapped = mapAsprakAssignment(item.id, item.data());
+    if (!mapped.active) return;
+    for (const assignedClassId of mapped.classIds) {
+      if (assignedClassId && assignedClassId !== targetClassId && assignedClassId !== excludeClassId) {
+        otherClassIds.add(assignedClassId);
+      }
+    }
+  });
+  if (otherClassIds.size === 0) return;
+
+  const otherScheduleSnaps = await Promise.all(
+    [...otherClassIds].map((otherClassId) =>
+      getDocs(query(collection(db, COLLECTIONS.schedules), where('classId', '==', otherClassId))),
+    ),
+  );
+
+  for (const snap of otherScheduleSnaps) {
+    for (const docSnap of snap.docs) {
+      const otherSchedule = docSnap.data();
+      if (targetSchedules.some((targetSchedule) => schedulesOverlap(targetSchedule, otherSchedule))) {
+        throw new Error(
+          'Asprak sudah mengampu kelas lain pada hari dan jam yang sama.',
+        );
+      }
+    }
+  }
+}
+
 async function fetchExistingAssignmentIdsForClass(classId: string): Promise<string[]> {
   const assignmentsSnapshot = await getDocs(
     query(collection(db, COLLECTIONS.asprakAssignments), where('classId', '==', classId)),
@@ -378,6 +449,8 @@ export async function assignAsprakToClass(args: {
   if (!classId || !uid) {
     throw new Error('Kelas dan akun Asprak wajib dipilih.');
   }
+
+  await assertNoAsprakScheduleConflict({ uid, targetClassId: classId });
 
   const existingDocIds = await fetchExistingAssignmentIdsForClass(classId);
   const targetId = `${classId}_${uid}`;
@@ -492,6 +565,12 @@ export async function transferAsprakBetweenClasses(args: {
   if (fromClassId === toClassId) {
     throw new Error('Kelas asal dan kelas tujuan tidak boleh sama.');
   }
+
+  await assertNoAsprakScheduleConflict({
+    uid,
+    targetClassId: toClassId,
+    excludeClassId: fromClassId,
+  });
 
   const existingDocIds = await fetchExistingAssignmentIdsForClass(toClassId);
   const fromRef = doc(db, COLLECTIONS.asprakAssignments, `${fromClassId}_${uid}`);
