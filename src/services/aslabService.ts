@@ -497,7 +497,7 @@ export async function getAslabDashboardStats(courseId?: string) {
 
         return legacyScheduleIds
           ? legacyScheduleIds.includes(schedule.id)
-          : classSchedules.length === 1;
+          : true;
       });
 
       if (hasActiveMembership) {

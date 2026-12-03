@@ -132,6 +132,43 @@ export function AuthTextField({
   );
 }
 
+type AuthSelectFieldProps = {
+  label: string;
+  value: string;
+  placeholder: string;
+  icon: keyof typeof Ionicons.glyphMap;
+  accessibilityLabel: string;
+  onPress: () => void;
+  editable?: boolean;
+};
+
+export function AuthSelectField({
+  label, value, placeholder, icon, accessibilityLabel, onPress, editable = true,
+}: AuthSelectFieldProps) {
+  return (
+    <View style={styles.field}>
+      <Text style={styles.label}>{label}</Text>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        disabled={!editable}
+        onPress={onPress}
+        style={({ pressed }) => [
+          styles.inputRow,
+          !editable && styles.inputDisabled,
+          pressed && editable ? styles.pressed : null,
+        ]}
+      >
+        <Ionicons name={icon} size={18} color={colors.inkMuted} />
+        <Text style={[styles.input, !value && styles.placeholder]} numberOfLines={1}>
+          {value || placeholder}
+        </Text>
+        <Ionicons name="chevron-down" size={18} color={colors.inkMuted} />
+      </Pressable>
+    </View>
+  );
+}
+
 export function AuthNotice({ message }: { message: string }) {
   return <View accessibilityRole="alert" style={styles.notice}><Ionicons name="information-circle-outline" size={18} color={colors.primaryDark} /><Text style={styles.noticeText}>{message}</Text></View>;
 }
@@ -197,6 +234,7 @@ const styles = StyleSheet.create({
   inputRowFocused: { borderColor: colors.primary, backgroundColor: '#FFFFFF' },
   inputDisabled: { backgroundColor: colors.surfaceMuted },
   input: { flex: 1, minWidth: 0, paddingVertical: 12, color: colors.ink, fontFamily: fonts.semiBold, fontSize: 15, lineHeight: 20 },
+  placeholder: { color: colors.inkMuted, fontFamily: fonts.regular },
   iconButton: { width: 36, height: 40, alignItems: 'center', justifyContent: 'center' },
   notice: { flexDirection: 'row', alignItems: 'flex-start', gap: 9, padding: 12, marginBottom: 14, borderTopRightRadius: 12, borderBottomRightRadius: 12, borderLeftWidth: 3, borderLeftColor: colors.primary, backgroundColor: colors.primarySofter },
   noticeText: { flex: 1, color: colors.primaryDeep, fontFamily: fonts.semiBold, fontSize: 12, lineHeight: 17 },

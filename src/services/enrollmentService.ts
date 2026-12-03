@@ -418,7 +418,7 @@ async function readSessionRosterFromFirestore(
       scheduleEnrollmentByUid.set(data.praktikanId, data);
     }
   });
-  let requiresManualReview = false;
+  const requiresManualReview = false;
   const legacyRows = enrollmentSnapshot?.docs.flatMap((item) => {
     const data = item.data();
     if (data.active === false || typeof data.praktikanId !== 'string') return [];
@@ -426,11 +426,7 @@ async function readSessionRosterFromFirestore(
     if (Array.isArray(data.scheduleIds)) {
       return data.scheduleIds.includes(targetScheduleId) ? [{ item, data, legacy: true }] : [];
     }
-    if (schedules.length === 1 && schedules[0].id === targetScheduleId) {
-      return [{ item, data, legacy: true }];
-    }
-    requiresManualReview = true;
-    return [];
+    return [{ item, data, legacy: true }];
   }) ?? [];
   const scheduleRows: { item: { id: string }; data: DocumentData; legacy: boolean }[] = [...scheduleEnrollmentByUid.entries()]
     .filter(([, data]) => data.active === true)

@@ -20,7 +20,7 @@ export type EligibleAsprak = {
 };
 
 export type ListEligibleAspraksArgs = {
-  laboratoryId?: string;
+  classId?: string;
 };
 
 export interface AsprakDirectoryReader {
@@ -28,8 +28,9 @@ export interface AsprakDirectoryReader {
 }
 
 export type ListEligiblePraktikansArgs = {
-  laboratoryId?: string;
+  classId?: string;
   courseId?: string;
+  semester?: number;
   semesterParity?: 'ganjil' | 'genap';
 };
 
@@ -51,6 +52,9 @@ function parseSemesterParity(value: unknown): 'ganjil' | 'genap' | null {
 
 function resolveTargetParity(args: ListEligiblePraktikansArgs): 'ganjil' | 'genap' | null {
   if (args.semesterParity) return args.semesterParity;
+  if (typeof args.semester === 'number' && args.semester > 0) {
+    return getSemesterTerm(args.semester);
+  }
   if (args.courseId) {
     const course = getCourseById(args.courseId);
     return course ? getSemesterTerm(course.semester) : null;
@@ -81,23 +85,24 @@ export const praktikanDirectoryReader: PraktikanDirectoryReader = {
       const studentCode = typeof data.studentCode === 'string' ? data.studentCode.trim() : '';
       const semesterParity = parseSemesterParity(data.semesterParity) ?? targetParity;
       if (!semester || !name || !studentCode) return [];
+      if (typeof args.semester === 'number' && semester !== args.semester) return [];
       return [{ uid: item.id, name, studentCode, semester, semesterParity }];
     });
 
-    if (args.laboratoryId) {
-      const membersSnapshot = await getDocs(
+    if (args.classId) {
+      const enrolledSnapshot = await getDocs(
         query(
-          collection(db, COLLECTIONS.laboratoryMembers),
-          where('laboratoryId', '==', args.laboratoryId),
+          collection(db, COLLECTIONS.enrollments),
+          where('classId', '==', args.classId),
         ),
       );
-      const memberUids = new Set(
-        membersSnapshot.docs
+      const enrolledUids = new Set(
+        enrolledSnapshot.docs
           .filter((item) => item.data().active !== false)
-          .map((item) => String(item.data().uid ?? '').trim())
+          .map((item) => String(item.data().praktikanId ?? '').trim())
           .filter(Boolean),
       );
-      records = records.filter((record) => !memberUids.has(record.uid));
+      records = records.filter((record) => !enrolledUids.has(record.uid));
     }
 
     return records.sort((a, b) => a.name.localeCompare(b.name, 'id'));
@@ -118,11 +123,11 @@ export const asprakDirectoryReader: AsprakDirectoryReader = {
       return [{ uid: item.id, name, email, semesterParity }];
     });
 
-    if (args?.laboratoryId) {
+    if (args?.classId) {
       const assignmentsSnapshot = await getDocs(
         query(
           collection(db, COLLECTIONS.asprakAssignments),
-          where('laboratoryId', '==', args.laboratoryId),
+          where('classId', '==', args.classId),
         ),
       );
       const assignedUids = new Set(

@@ -1,3 +1,3 @@
-import AslabHistoryScreen from '../../features/laboratoryDistribution/AslabHistoryScreen';
+import AslabHistoryScreen from '../../features/distribution/AslabHistoryScreen';
 
 export default AslabHistoryScreen;

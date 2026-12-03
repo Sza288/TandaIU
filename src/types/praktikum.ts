@@ -77,22 +77,12 @@ export type SessionInput = {
   scheduleId?: string;
 };
 
-export type LaboratoryMemberRole = 'praktikan' | 'asprak';
-
-export type LaboratoryMember = {
-  id: string; // `${laboratoryId}_${uid}`
-  uid: string;
-  role: LaboratoryMemberRole;
-  laboratoryId: string;
-  active: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
+export const MAX_ASPRAK_PER_CLASS = 2;
 
 export type AsprakAssignment = {
-  id: string; // `${laboratoryId}_${uid}`
+  id: string; // `${classId}_${uid}`
   uid: string;
-  laboratoryId: string;
+  classId: string;
   classIds: string[];
   scheduleIds: string[];
   active: boolean;
@@ -100,22 +90,40 @@ export type AsprakAssignment = {
   updatedAt: string;
 };
 
+export type PraktikanEnrollmentStatus = 'pending' | 'accepted' | 'rejected';
+
+export type PraktikanEnrollmentDoc = {
+  id: string; // `${uid}`
+  uid: string;
+  name: string;
+  email: string;
+  studentCode: string;
+  semester: number;
+  semesterParity: 'ganjil' | 'genap';
+  status: PraktikanEnrollmentStatus;
+  createdAt: string;
+  updatedAt: string;
+  decidedAt?: string | null;
+  decidedBy?: string | null;
+  rejectionReason?: string | null;
+};
+
 export type ImportRowStatus = 'pending' | 'valid' | 'invalid' | 'accepted' | 'rejected';
 
 export type PraktikanImportRow = {
   studentCode: string;
-  name: string;
-  email: string;
-  semester: number;
-  laboratoryId: string;
+  praktikanName: string;
+  praktikanId?: string;
+  classId?: string;
+  courseId?: string;
+  semester?: number;
 };
 
 export type AsprakImportRow = {
   email: string;
   name: string;
-  semesterParity: 'ganjil' | 'genap';
-  laboratoryId: string;
   classId: string;
+  uid?: string;
 };
 
 export const LABORATORY_LIMITS = {
@@ -134,7 +142,8 @@ export const COLLECTIONS = {
   schedules: "schedules",
   sessions: "sessions",
   laboratories: "laboratories",
-  laboratoryMembers: "laboratoryMembers",
+  enrollments: "enrollments",
+  praktikanEnrollments: "praktikanEnrollments",
   asprakAssignments: "asprakAssignments",
   studentDirectory: "studentDirectory",
   asprakDirectory: "asprakDirectory",

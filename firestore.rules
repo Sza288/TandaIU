@@ -581,48 +581,182 @@ service cloud.firestore {
         );
     }
 
-    // --- Distribusi anggota (Khanza) ---
+    // --- Pendaftaran (enrollment) praktikan ---
 
-    // Keanggotaan laboratorium: uid + role + laboratoryId + active.
-    // ID dokumen = `${laboratoryId}_${uid}`. Penghapusan bersifat soft-delete
-    // (active=false), sehingga `delete` tidak diizinkan.
-    function validLaboratoryMember(data, memberId) {
+    function validPraktikanEnrollment(data, uid) {
       return data.keys().hasAll([
-          'uid', 'role', 'laboratoryId', 'active', 'createdAt', 'updatedAt'
+          'uid', 'name', 'email', 'studentCode', 'semester',
+          'semesterParity', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'role', 'laboratoryId', 'active', 'createdAt', 'updatedAt'
+          'uid', 'name', 'email', 'studentCode', 'semester',
+          'semesterParity', 'status', 'createdAt', 'updatedAt',
+          'decidedAt', 'decidedBy', 'rejectionReason'
         ])
-        && data.uid is string
-        && data.role in ['praktikan', 'asprak']
-        && data.laboratoryId is string
-        && data.active is bool
+        && data.uid == uid
+        && data.name is string
+        && data.name.size() > 0
+        && data.email is string
+        && data.email.size() > 0
+        && data.studentCode is string
+        && data.studentCode.size() > 0
+        && data.semester is int
+        && data.semester > 0
+        && data.semester <= 14
+        && data.semesterParity in ['ganjil', 'genap']
+        && data.semesterParity == (
+          data.semester % 2 == 1 ? 'ganjil' : 'genap'
+        )
+        && data.status in ['pending', 'accepted', 'rejected']
         && data.createdAt is string
-        && data.updatedAt is string
-        && memberId == data.laboratoryId + '_' + data.uid
-        && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId));
+        && data.updatedAt is string;
     }
 
-    // Penugasan Asprak: scope kelas/jadwal, bukan keanggotaan laboratorium.
-    // ID dokumen = `${laboratoryId}_${uid}`. Soft-delete via active=false.
+    function validEnrollmentDecision(existing, incoming, uid) {
+      return existing.status == 'pending'
+        && incoming.status in ['accepted', 'rejected']
+        && incoming.decidedBy == request.auth.uid
+        && incoming.decidedAt is string
+        && incoming.updatedAt == incoming.decidedAt
+        && existing.uid == uid
+        && incoming.uid == existing.uid
+        && incoming.name == existing.name
+        && incoming.email == existing.email
+        && incoming.studentCode == existing.studentCode
+        && incoming.semester == existing.semester
+        && incoming.semesterParity == existing.semesterParity
+        && incoming.createdAt == existing.createdAt
+        && incoming.diff(existing).affectedKeys().hasOnly([
+          'status', 'decidedAt', 'decidedBy', 'rejectionReason', 'updatedAt'
+        ])
+        && (
+          !incoming.keys().hasAny(['rejectionReason'])
+          || incoming.rejectionReason is string
+          || incoming.rejectionReason == null
+        );
+    }
+
+    function validEnrollmentResubmission(existing, incoming, uid) {
+      return existing.status == 'rejected'
+        && incoming.status == 'pending'
+        && existing.uid == uid
+        && incoming.uid == existing.uid
+        && incoming.name == existing.name
+        && incoming.email == existing.email
+        && incoming.studentCode == existing.studentCode
+        && incoming.semester == existing.semester
+        && incoming.semesterParity == existing.semesterParity
+        && incoming.createdAt == existing.createdAt
+        && incoming.decidedAt == null
+        && incoming.decidedBy == null
+        && incoming.rejectionReason == null
+        && incoming.updatedAt is string
+        && incoming.diff(existing).affectedKeys().hasOnly([
+          'status', 'decidedAt', 'decidedBy', 'rejectionReason', 'updatedAt'
+        ]);
+    }
+
+    match /praktikanEnrollments/{uid} {
+      allow get: if isAslab()
+        || (
+          isPraktikan()
+          && request.auth.uid == uid
+        )
+        || (
+          isAssistant()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        );
+
+      allow list: if isAslab()
+        || (
+          isPraktikan()
+          && resource.data.uid == request.auth.uid
+        )
+        || (
+          isAssistant()
+          && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+        );
+
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && exists(userPath(uid))
+        && get(userPath(uid)).data.role == 'praktikan'
+        && validPraktikanEnrollment(request.resource.data, uid)
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email == get(userPath(uid)).data.email
+        && request.resource.data.studentCode == get(userPath(uid)).data.studentCode
+        && request.resource.data.createdAt == request.resource.data.updatedAt
+        && (
+          !request.resource.data.keys().hasAny(['decidedAt'])
+          || request.resource.data.decidedAt == null
+        )
+        && (
+          !request.resource.data.keys().hasAny(['decidedBy'])
+          || request.resource.data.decidedBy == null
+        )
+        && (
+          !request.resource.data.keys().hasAny(['rejectionReason'])
+          || request.resource.data.rejectionReason == null
+        );
+
+      allow update: if (
+          (
+            isAslab()
+            || (
+              isAssistant()
+              && resource.data.semesterParity == request.auth.token.assistantSemesterParity
+            )
+          )
+          && validEnrollmentDecision(resource.data, request.resource.data, uid)
+        )
+        || (
+          isPraktikan()
+          && request.auth.uid == uid
+          && validEnrollmentResubmission(resource.data, request.resource.data, uid)
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Distribusi anggota & penugasan Asprak per kelas ---
+
+    // Penugasan Asprak per kelas (`${classId}_${uid}`).
+    // `classIds` dijaga tetap `[classId]` agar sinkron dengan `syncAsprakAccess` & `useAsprakAccess`.
     function validAsprakAssignment(data, assignmentId) {
       return data.keys().hasAll([
-          'uid', 'laboratoryId', 'classIds', 'scheduleIds',
+          'uid', 'classId', 'classIds', 'scheduleIds',
           'active', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'laboratoryId', 'classIds', 'scheduleIds',
+          'uid', 'classId', 'classIds', 'scheduleIds',
           'active', 'createdAt', 'updatedAt'
         ])
         && data.uid is string
-        && data.laboratoryId is string
+        && data.uid.size() > 0
+        && data.uid.size() <= 256
+        && data.classId is string
+        && data.classId.size() > 0
+        && data.classId.size() <= 256
         && data.classIds is list
+        && data.classIds.size() == 1
+        && data.classIds[0] == data.classId
         && data.scheduleIds is list
+        && data.scheduleIds.size() <= 100
+        && (
+          data.scheduleIds.size() == 0
+          || (data.scheduleIds[0] is string && data.scheduleIds[0].size() <= 256)
+        )
         && data.active is bool
         && data.createdAt is string
+        && data.createdAt.size() <= 100
         && data.updatedAt is string
-        && assignmentId == data.laboratoryId + '_' + data.uid
-        && exists(/databases/$(database)/documents/laboratories/$(data.laboratoryId));
+        && data.updatedAt.size() <= 100
+        && assignmentId == data.classId + '_' + data.uid
+        && exists(/databases/$(database)/documents/classes/$(data.classId))
+        && (
+          !exists(userPath(data.uid))
+          || get(userPath(data.uid)).data.role in ['asprak', 'asisten', 'assistant']
+        );
     }
 
     function attendanceEnrollmentExists(classId, courseId, semester) {
@@ -911,7 +1045,35 @@ service cloud.firestore {
           && resource.data.semesterParity == request.auth.token.assistantSemesterParity
         );
 
-      allow create, update, delete: if false;
+      allow create: if (
+          isAslab()
+          || (
+            isAssistant()
+            && semesterMatchesAssignment(request.resource.data.semester)
+            && request.resource.data.semesterParity == request.auth.token.assistantSemesterParity
+          )
+        )
+        && validDirectory(request.resource.data)
+        && exists(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        )
+        && get(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        ).data.status == 'accepted'
+        && get(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        ).data.name == request.resource.data.name
+        && get(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        ).data.studentCode == request.resource.data.studentCode
+        && get(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        ).data.semester == request.resource.data.semester
+        && get(
+          /databases/$(database)/documents/praktikanEnrollments/$(praktikanId)
+        ).data.semesterParity == request.resource.data.semesterParity;
+
+      allow update, delete: if false;
     }
 
     match /classes/{classId} {
@@ -1096,13 +1258,13 @@ service cloud.firestore {
           request.resource.data,
           enrollmentId
         )
+        && request.resource.data.createdAt.size() <= 100
         && exists(
           /databases/$(database)/documents/classes/$(request.resource.data.classId)
         )
         && exists(
           /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
         )
-        && exists(userPath(request.resource.data.praktikanId))
         && get(
           /databases/$(database)/documents/classes/$(request.resource.data.classId)
         ).data.courseId == request.resource.data.courseId
@@ -1126,12 +1288,19 @@ service cloud.firestore {
         && get(
           /databases/$(database)/documents/studentDirectory/$(request.resource.data.praktikanId)
         ).data.name == request.resource.data.praktikanName
-        && get(userPath(request.resource.data.praktikanId)).data.role == 'praktikan'
         && (
-          isAslab()
+          (
+            isAslab()
+            && (
+              !exists(userPath(request.resource.data.praktikanId))
+              || get(userPath(request.resource.data.praktikanId)).data.role == 'praktikan'
+            )
+          )
           || (
             isAssistant()
             && assistantOwnsClass(request.resource.data.classId)
+            && exists(userPath(request.resource.data.praktikanId))
+            && get(userPath(request.resource.data.praktikanId)).data.role == 'praktikan'
           )
         );
 
@@ -1228,18 +1397,14 @@ service cloud.firestore {
 
       allow create: if isPraktikan()
         && request.resource.data.keys().hasAll([
-          'sessionId', 'studentId', 'studentName', 'reason',
-          'sentiment', 'sentimentSource', 'status', 'createdAt'
+          'sessionId', 'studentId', 'studentName', 'reason', 'status', 'createdAt'
         ])
         && request.resource.data.keys().hasOnly([
-          'sessionId', 'studentId', 'studentName', 'reason',
-          'sentiment', 'sentimentSource', 'status', 'createdAt'
+          'sessionId', 'studentId', 'studentName', 'reason', 'status', 'createdAt'
         ])
         && request.resource.data.studentId == request.auth.uid
         && request.resource.data.studentName == get(userPath(request.auth.uid)).data.name
         && request.resource.data.reason is string
-        && request.resource.data.sentiment in ['positif', 'netral', 'negatif']
-        && request.resource.data.sentimentSource in ['model', 'fallback']
         && permitId == request.resource.data.sessionId + '_' + request.auth.uid
         && request.resource.data.status == 'pending'
         && request.resource.data.createdAt is string
@@ -1372,16 +1537,7 @@ service cloud.firestore {
       allow get, list: if isAslab();
     }
 
-    // --- Distribusi anggota ---
-
-    match /laboratoryMembers/{memberId} {
-      allow get, list: if isAslab();
-      allow create: if isAslab()
-        && validLaboratoryMember(request.resource.data, memberId);
-      allow update: if isAslab()
-        && validLaboratoryMember(request.resource.data, memberId);
-      allow delete: if false;
-    }
+    // --- Distribusi anggota & penugasan Asprak per kelas ---
 
     match /asprakDirectory/{asprakUid} {
       allow get: if isAslab() || (isSignedIn() && request.auth.uid == asprakUid);
@@ -1395,8 +1551,11 @@ service cloud.firestore {
       allow create: if isAslab()
         && validAsprakAssignment(request.resource.data, assignmentId);
       allow update: if isAslab()
-        && validAsprakAssignment(request.resource.data, assignmentId);
-      allow delete: if false;
+        && validAsprakAssignment(request.resource.data, assignmentId)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.classId == resource.data.classId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if isAslab();
     }
 
     // Scope turunan Asprak (hanya ditulis backend `syncAsprakAccess` via Admin SDK).

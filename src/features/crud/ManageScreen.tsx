@@ -218,6 +218,18 @@ export default function ManageScreen() {
           </View>
         ) : null}
 
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Buka pendaftaran praktikan"
+          onPress={() => router.push('/assistant/manage/enrollments')}
+          style={({ pressed }) => [styles.enrollmentLink, pressed ? styles.pressed : null]}
+        >
+          <Ionicons name="person-add-outline" size={18} color={colors.primaryDark} />
+          <Text style={styles.enrollmentLinkText}>Pendaftaran Praktikan</Text>
+          <Text style={styles.filterCount}>Tinjau pendaftar</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.primaryDark} />
+        </Pressable>
+
         <View style={styles.tabs}>
           {TABS.map((item) => {
             const active = item.key === tab;

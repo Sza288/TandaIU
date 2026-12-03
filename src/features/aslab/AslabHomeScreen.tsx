@@ -225,24 +225,19 @@ export default function AslabHomeScreen() {
             onPress={() => router.push('/assistant/manage' as Href)}
           />
           <QuickIconAction
-            icon="people-outline"
-            label="Distribusi"
-            onPress={() => router.push('/aslab/manage/laboratory-members' as Href)}
-          />
-          <QuickIconAction
             icon="business-outline"
             label="Data Lab"
             onPress={() => router.push('/aslab/laboratories' as Href)}
           />
           <QuickIconAction
-            icon="calendar-outline"
-            label="Enrollment"
-            onPress={() => router.push('/aslab/enrollments' as Href)}
+            icon="people-outline"
+            label="Distribusi"
+            onPress={() => router.push('/aslab/distributions' as Href)}
           />
           <QuickIconAction
             icon="swap-horizontal-outline"
             label="Transfer"
-            onPress={() => router.push('/aslab/manage/laboratory-member-transfer' as Href)}
+            onPress={() => router.push('/aslab/distribution-transfer' as Href)}
           />
         </View>
 

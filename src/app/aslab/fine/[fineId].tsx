@@ -1,3 +1,3 @@
-import AslabFineDetailScreen from '../../../features/laboratoryDistribution/AslabFineDetailScreen';
+import AslabFineDetailScreen from '../../../features/distribution/AslabFineDetailScreen';
 
 export default AslabFineDetailScreen;

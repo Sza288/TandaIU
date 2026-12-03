@@ -102,8 +102,6 @@ const permitRecord = (sessionId: string, studentId: string, studentName: string)
   studentId,
   studentName,
   reason: 'Alasan uji yang cukup panjang',
-  sentiment: 'netral',
-  sentimentSource: 'fallback',
   status: 'pending',
   createdAt: '2026-01-01T00:00:00.000Z',
 });
@@ -1010,12 +1008,14 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
         email: 'asprak.assigned@example.test',
         authProvider: 'password',
       });
-      await setDoc(doc(adminDb, 'asprakAssignments/lab-b_asprak-assigned'), {
+      await setDoc(doc(adminDb, 'asprakAssignments/class-ganjil_asprak-assigned'), {
         uid: 'asprak-assigned',
-        laboratoryId: 'lab-b',
+        classId: 'class-ganjil',
         classIds: ['class-ganjil'],
         scheduleIds: ['schedule-ganjil'],
         active: true,
+        createdAt: '2026-01-01T00:00:00.000Z',
+        updatedAt: '2026-01-01T00:00:00.000Z',
       });
       await setDoc(doc(adminDb, 'asprakClassAccess/class-ganjil_asprak-assigned'), {
         uid: 'asprak-assigned',
