@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -60,6 +61,7 @@ export default function AslabDistributionScreen() {
 
   const [roleView, setRoleView] = useState<RoleView>('praktikan');
   const [courseFilter, setCourseFilter] = useState<string>('');
+  const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [subTab, setSubTab] = useState<SubTab>('enrolled');
   const [search, setSearch] = useState<string>('');
@@ -94,11 +96,6 @@ export default function AslabDistributionScreen() {
           || a.className.localeCompare(b.className, 'id'),
       ),
     [classes.data],
-  );
-
-  const availableCourseIds = useMemo(
-    () => [...new Set(sortedClasses.map((item) => item.courseId))],
-    [sortedClasses],
   );
 
   const visibleClasses = useMemo(
@@ -413,6 +410,19 @@ export default function AslabDistributionScreen() {
     && (!isPraktikan ? remainingAsprakSlots >= pendingAddCount : true)
     && !submitting;
 
+  const activeCourseLabel = courseFilter
+    ? courseNameById.get(courseFilter) ?? 'Mata kuliah terpilih'
+    : 'Semua mata kuliah';
+
+  const selectCourseFilter = (courseId: string) => {
+    setCourseFilter(courseId);
+    setSelectedClassId('');
+    setSelectedStudentUids(new Set());
+    setSelectedAsprakUids(new Set());
+    setFeedback(null);
+    setFilterSheetOpen(false);
+  };
+
   return (
     <SafeAreaView style={styles.safe} edges={['top', 'left', 'right', 'bottom']}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -453,54 +463,61 @@ export default function AslabDistributionScreen() {
             })}
           </View>
 
-          {availableCourseIds.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.courseStrip}
-              keyboardShouldPersistTaps="handled"
+          <View style={styles.filterBar}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Filter mata kuliah"
+              onPress={() => setFilterSheetOpen(true)}
+              style={({ pressed }) => [
+                styles.filterTrigger,
+                courseFilter ? styles.filterTriggerActive : null,
+                pressed && styles.filterTriggerPressed,
+              ]}
             >
+              {({ pressed }) => (
+                <>
+                  <Ionicons
+                    name="options-outline"
+                    size={15}
+                    color={pressed ? colors.textOnPrimary : courseFilter ? colors.primaryDark : colors.inkSoft}
+                  />
+                  <Text
+                    style={[
+                      styles.filterTriggerText,
+                      courseFilter ? styles.filterTriggerTextActive : null,
+                      pressed && styles.filterTriggerTextPressed,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {activeCourseLabel}
+                  </Text>
+                  <Ionicons
+                    name="chevron-down"
+                    size={14}
+                    color={pressed ? colors.textOnPrimary : courseFilter ? colors.primaryDark : colors.inkSoft}
+                  />
+                </>
+              )}
+            </Pressable>
+
+            {courseFilter ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ selected: !courseFilter }}
-                onPress={() => setCourseFilter('')}
-                style={[styles.courseChip, !courseFilter && styles.courseChipActive]}
+                accessibilityLabel="Reset filter mata kuliah"
+                onPress={() => selectCourseFilter('')}
+                style={({ pressed }) => [styles.resetPill, pressed && styles.resetPillPressed]}
               >
-                <Text style={[styles.courseChipText, !courseFilter && styles.courseChipTextActive]}>
-                  Semua MK
-                </Text>
+                {({ pressed }) => (
+                  <Text style={[styles.resetPillText, pressed && styles.resetPillTextPressed]}>
+                    Reset
+                  </Text>
+                )}
               </Pressable>
-              {availableCourseIds.map((cId) => {
-                const active = courseFilter === cId;
-                return (
-                  <Pressable
-                    key={cId}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => setCourseFilter(cId)}
-                    style={[styles.courseChip, active && styles.courseChipActive]}
-                  >
-                    <Text
-                      style={[styles.courseChipText, active && styles.courseChipTextActive]}
-                      numberOfLines={1}
-                    >
-                      {resolveCourseLabel(cId)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          ) : null}
+            ) : null}
+          </View>
 
           <View style={styles.stripHeader}>
             <Text style={styles.stripLabel}>Pilih kelas praktikum</Text>
-            {selectedClass ? (
-              <Text style={styles.metaPill}>
-                {isPraktikan
-                  ? `Sem ${selectedClass.semester ?? '—'} · ${classEnrollments.data.length} peserta`
-                  : `Kuota ${activeClassAspraks.length}/${MAX_ASPRAK_PER_CLASS} Asprak`}
-              </Text>
-            ) : null}
           </View>
 
           {classes.loading ? <ActivityIndicator color={colors.primary} /> : null}
@@ -568,25 +585,6 @@ export default function AslabDistributionScreen() {
               <Ionicons name="cloud-upload-outline" size={16} color={colors.primaryDark} />
               <Text style={styles.quickActionText} numberOfLines={1}>
                 {isPraktikan ? 'Impor CSV Kelas' : 'Impor Global CSV'}
-              </Text>
-            </Pressable>
-
-            <Pressable
-              accessibilityRole="button"
-              disabled={!selectedClass}
-              onPress={() => {
-                const href = `/aslab/distribution-transfer?role=${roleView}&fromClassId=${encodeURIComponent(selectedClass?.id ?? '')}`;
-                router.push(href as Href);
-              }}
-              style={({ pressed }) => [
-                styles.quickActionBtn,
-                !selectedClass && styles.disabled,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Ionicons name="swap-horizontal-outline" size={16} color={colors.primaryDark} />
-              <Text style={styles.quickActionText} numberOfLines={1}>
-                Transfer Kelas
               </Text>
             </Pressable>
           </View>
@@ -996,7 +994,91 @@ export default function AslabDistributionScreen() {
           </View>
         ) : null}
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={filterSheetOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setFilterSheetOpen(false)}
+      >
+        <View style={styles.sheetRoot}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Tutup filter"
+            onPress={() => setFilterSheetOpen(false)}
+            style={styles.sheetBackdrop}
+          />
+          <View style={styles.sheet}>
+            <View style={styles.sheetGrabber} />
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>Filter mata kuliah</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="Tutup"
+                onPress={() => setFilterSheetOpen(false)}
+                style={({ pressed }) => [styles.sheetClose, pressed && styles.sheetClosePressed]}
+              >
+                {({ pressed }) => (
+                  <Ionicons
+                    name="close"
+                    size={20}
+                    color={pressed ? colors.textOnPrimary : colors.inkSoft}
+                  />
+                )}
+              </Pressable>
+            </View>
+
+            <ScrollView style={styles.sheetList} contentContainerStyle={styles.sheetListContent}>
+              <FilterOptionRow
+                label="Semua mata kuliah"
+                selected={courseFilter === ''}
+                onPress={() => selectCourseFilter('')}
+              />
+              {courseCatalog.data.map((course) => (
+                <FilterOptionRow
+                  key={course.id}
+                  label={course.name}
+                  selected={courseFilter === course.id}
+                  onPress={() => selectCourseFilter(course.id)}
+                />
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
+  );
+}
+
+function FilterOptionRow({
+  label,
+  selected,
+  onPress,
+}: {
+  label: string;
+  selected: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.sheetOption,
+        selected && styles.sheetOptionSelected,
+        pressed && styles.rowPressed,
+      ]}
+    >
+      <Text style={[styles.sheetOptionText, selected && styles.sheetOptionTextSelected]}>
+        {label}
+      </Text>
+      <Ionicons
+        name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+        size={20}
+        color={selected ? colors.primary : colors.inkMuted}
+      />
+    </Pressable>
   );
 }
 
@@ -1030,20 +1112,51 @@ const styles = StyleSheet.create({
   segmentBtnActive: { backgroundColor: colors.primary },
   segmentText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 12.5 },
   segmentTextActive: { color: colors.textOnPrimary },
-  courseStrip: { gap: 6, paddingVertical: 2 },
-  courseChip: {
-    maxWidth: 190,
-    minHeight: 30,
-    justifyContent: 'center',
+  filterBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  filterTrigger: {
+    flexShrink: 1,
+    minHeight: 40,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
     borderWidth: 1,
-    borderColor: colors.borderStrong,
-    backgroundColor: colors.surface,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
   },
-  courseChipActive: { borderColor: colors.primary, backgroundColor: colors.primarySofter },
-  courseChipText: { color: colors.textSecondary, fontFamily: fonts.semiBold, fontSize: 11.5 },
-  courseChipTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+  filterTriggerActive: {
+    backgroundColor: colors.primarySofter,
+    borderColor: colors.borderStrong,
+  },
+  filterTriggerPressed: {
+    backgroundColor: colors.primary,
+    borderColor: colors.primary,
+    transform: [{ scale: 0.97 }],
+  },
+  filterTriggerText: {
+    flexShrink: 1,
+    color: colors.ink,
+    fontFamily: fonts.semiBold,
+    fontSize: 13,
+  },
+  filterTriggerTextActive: { color: colors.primaryDark, fontFamily: fonts.bold },
+  filterTriggerTextPressed: { color: colors.textOnPrimary },
+  resetPill: {
+    minHeight: 40,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resetPillPressed: { backgroundColor: colors.primary, transform: [{ scale: 0.96 }] },
+  resetPillText: { color: colors.primaryDark, fontFamily: fonts.bold, fontSize: 13 },
+  resetPillTextPressed: { color: colors.textOnPrimary },
   stripHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1051,15 +1164,6 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   stripLabel: { color: colors.textSecondary, fontFamily: fonts.bold, fontSize: 12 },
-  metaPill: {
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 2,
-    borderRadius: radius.pill,
-    backgroundColor: colors.primarySofter,
-    color: colors.primaryDark,
-    fontFamily: fonts.bold,
-    fontSize: 11,
-  },
   classStrip: { gap: spacing.sm, paddingVertical: 2 },
   classChip: {
     maxWidth: 230,
@@ -1226,6 +1330,62 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   emptyTitle: { color: colors.text, fontFamily: fonts.bold, fontSize: 15, textAlign: 'center' },
+  sheetRoot: { flex: 1, justifyContent: 'flex-end' },
+  sheetBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: 'rgba(43, 18, 32, 0.24)',
+  },
+  sheet: {
+    maxHeight: '72%',
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    paddingHorizontal: spacing.xxl,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.xxxl,
+    gap: spacing.md,
+  },
+  sheetGrabber: {
+    width: 36,
+    height: 4,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(43, 18, 32, 0.16)',
+    alignSelf: 'center',
+  },
+  sheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sheetTitle: { color: colors.ink, fontFamily: fonts.heading, fontSize: 18 },
+  sheetClose: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.pill,
+    backgroundColor: '#FAF6F8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetClosePressed: { backgroundColor: colors.primary },
+  sheetList: { maxHeight: 320 },
+  sheetListContent: { gap: 4, paddingVertical: 4 },
+  sheetOption: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+  },
+  sheetOptionSelected: { backgroundColor: colors.primarySofter },
+  sheetOptionText: { flex: 1, color: colors.ink, fontFamily: fonts.semiBold, fontSize: 14 },
+  sheetOptionTextSelected: { color: colors.primaryDark, fontFamily: fonts.bold },
+  rowPressed: { backgroundColor: colors.primarySofter },
   pressed: { opacity: 0.85 },
   disabled: { opacity: 0.5 },
   error: { color: colors.danger, fontFamily: fonts.semiBold, fontSize: 13, lineHeight: 19 },
