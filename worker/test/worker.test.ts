@@ -1363,4 +1363,79 @@ describe('Cloudflare Worker full payment flow, webhook, notifications, and secur
     assert.equal(db.read('attendances/s-closed-legacy_u-fajar')?.lateMinutes, 7);
     assert.equal(db.read('attendances/s-closed-legacy_u-fajar')?.graceDeadlineAt, '2026-10-20T03:10:00.000Z');
   });
+
+  it('notify-rescheduled: Aslab mengirim push notifikasi pindah sesi ke praktikan aktif dan praktikan ditolak', async () => {
+    const { db, env: baseEnv } = setupMockEnvAndDb();
+    db.seed('users/u-aslab', { role: 'aslab', name: 'Aslab Uji', email: 'aslab@example.test', active: true });
+    db.seed('users/u-fajar', { role: 'praktikan', name: 'Fajar Nugroho', email: 'fajar@example.test' });
+    db.seed('sessions/s-moved', {
+      classId: 'class-a1',
+      courseId: 'dasar-pemrograman',
+      practicumName: 'Dasar Pemrograman',
+      className: 'A1',
+      scheduleId: 'sch-a1',
+      laboratoryId: 'lab-baru',
+      status: 'terjadwal',
+      startsAt: FirestoreTimestamp.fromDate(new Date('2026-10-29T06:00:00.000Z')),
+      endsAt: FirestoreTimestamp.fromDate(new Date('2026-10-29T08:00:00.000Z')),
+      semester: 1,
+      semesterParity: 'ganjil',
+      assistantUid: 'u-asprak',
+    });
+    db.seed('enrollments/class-a1_u-fajar', {
+      classId: 'class-a1',
+      praktikanId: 'u-fajar',
+      active: true,
+    });
+    db.seed('enrollments/class-a1_u-nonaktif', {
+      classId: 'class-a1',
+      praktikanId: 'u-nonaktif',
+      active: false,
+    });
+    db.seed('deviceTokens/tok-fajar', {
+      uid: 'u-fajar',
+      token: 'fcm-token-fajar-valid',
+      platform: 'android',
+    });
+
+    const sent: Array<{ token: string; title: string; body: string; data: Record<string, string> }> = [];
+    const fcmSender: FcmSender = async (message) => {
+      sent.push(message);
+      return { ok: true };
+    };
+    const fetchImpl = createRouterFetch({});
+    const aslabToken = makeUnsignedEmulatorJwt('u-aslab');
+    const praktikanToken = makeUnsignedEmulatorJwt('u-fajar');
+
+    const deniedRes = await handleWorkerRequest(
+      new Request('http://127.0.0.1:8787/api/sessions/notify-rescheduled', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${praktikanToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 's-moved', changedFields: ['startsAt'] }),
+      }),
+      baseEnv,
+      { db, fetchImpl, fcmSender },
+    );
+    assert.equal(deniedRes.status, 403);
+
+    const okRes = await handleWorkerRequest(
+      new Request('http://127.0.0.1:8787/api/sessions/notify-rescheduled', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${aslabToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: 's-moved', changedFields: ['startsAt', 'laboratoryId'] }),
+      }),
+      baseEnv,
+      { db, fetchImpl, fcmSender },
+    );
+    assert.equal(okRes.status, 200);
+    const body = (await okRes.json()) as { ok: boolean; notifiedCount: number };
+    assert.equal(body.ok, true);
+    assert.equal(body.notifiedCount, 1);
+    const fajarMsg = sent.find((m) => m.token === 'fcm-token-fajar-valid');
+    assert.ok(fajarMsg, 'FCM notification harus terkirim ke token praktikan aktif');
+    assert.equal(fajarMsg.title, 'Jadwal praktikum berubah');
+    assert.equal(fajarMsg.data.type, 'schedule_changed');
+    assert.equal(fajarMsg.data.scheduleId, 'sch-a1');
+    assert.equal(fajarMsg.data.sessionId, 's-moved');
+  });
 });

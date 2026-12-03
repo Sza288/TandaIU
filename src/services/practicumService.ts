@@ -904,6 +904,30 @@ export async function updateSession(
     if (!keptLaboratoryId) updatePayload.laboratoryId = deleteField();
     if (!keptScheduleId) updatePayload.scheduleId = deleteField();
     await updateDoc(doc(db, COLLECTIONS.sessions, id), updatePayload);
+
+    const changedFields: string[] = [];
+    if (Date.parse(current.startsAt) !== Date.parse(payload.startsAt)) {
+      changedFields.push('startsAt');
+    }
+    if (Date.parse(current.endsAt) !== Date.parse(payload.endsAt)) {
+      changedFields.push('endsAt');
+    }
+    if ((current.laboratoryId ?? '') !== (keptLaboratoryId ?? '')) {
+      changedFields.push('laboratoryId');
+    }
+    if (changedFields.length > 0 && process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+      try {
+        const { createBackendCallable } = await import('./backendClient');
+        const notifyRescheduled = createBackendCallable<
+          { sessionId: string; changedFields: string[] },
+          { ok: true; notifiedCount: number }
+        >('notifySessionRescheduled');
+        await notifyRescheduled({ sessionId: id, changedFields });
+      } catch {
+        // Kegagalan notifikasi tidak boleh membatalkan pemindahan sesi yang sudah tersimpan.
+      }
+    }
+
     return { id, ...payload };
   });
 }

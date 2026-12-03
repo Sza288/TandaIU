@@ -7,6 +7,7 @@ export type BackendCallableName =
   | 'verifyPayment'
   | 'openSession'
   | 'closeSession'
+  | 'notifySessionRescheduled'
   | 'issueAttendanceQr'
   | 'revokeAttendanceQr'
   | 'cancelAttendance'
@@ -19,6 +20,7 @@ const WORKER_PATH_MAP: Record<BackendCallableName, string> = {
   verifyPayment: '/api/payments/verify',
   openSession: '/api/sessions/open',
   closeSession: '/api/sessions/close',
+  notifySessionRescheduled: '/api/sessions/notify-rescheduled',
   issueAttendanceQr: '/api/sessions/qr/issue',
   revokeAttendanceQr: '/api/sessions/qr/revoke',
   cancelAttendance: '/api/attendances/cancel',

@@ -21,6 +21,7 @@ export type WorkerNotificationType =
   | PaymentNotificationType
   | 'fine_created'
   | 'session_opened'
+  | 'schedule_changed'
   | 'permit_result';
 
 export type NotificationOutboxEntry = {
@@ -150,6 +151,53 @@ export function buildFineCreatedNotificationSpec(input: {
     outboxId: `fine_${input.fineId}_fine_created`,
     title: 'Tagihan denda keterlambatan',
     body: `Presensi terlambat tercatat${courseSuffix}. Tagihan sebesar ${rupiah} telah diterbitkan.`,
+    data,
+  };
+}
+
+export function buildSessionRescheduledNotificationSpec(input: {
+  sessionId: string;
+  scheduleId?: unknown;
+  practicumName?: unknown;
+  courseId?: unknown;
+  className?: unknown;
+  changedFields?: readonly string[];
+  revisionKey: string;
+}): {
+  outboxId: string;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+} {
+  const name = typeof input.practicumName === 'string' && input.practicumName.trim()
+    ? input.practicumName.trim()
+    : typeof input.courseId === 'string' && input.courseId.trim()
+      ? input.courseId.trim()
+      : 'Praktikum';
+  const classSuffix = typeof input.className === 'string' && input.className.trim()
+    ? ` Kelas ${input.className.trim()}`
+    : '';
+  const labels: Record<string, string> = {
+    startsAt: 'Waktu mulai berubah',
+    endsAt: 'Waktu selesai berubah',
+    laboratoryId: 'Laboratorium berubah',
+  };
+  const changeList = (input.changedFields ?? [])
+    .map((field) => labels[field])
+    .filter((label): label is string => Boolean(label));
+  const changeSummary = changeList.length > 0
+    ? changeList.join(', ')
+    : 'Waktu atau laboratorium berubah';
+  const data: Record<string, string> = { type: 'schedule_changed' };
+  const schId = safeId(input.scheduleId);
+  const sId = safeId(input.sessionId);
+  if (schId) data.scheduleId = schId;
+  if (sId) data.sessionId = sId;
+  const safeRevision = input.revisionKey.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 64) || 'update';
+  return {
+    outboxId: `session_${input.sessionId}_rescheduled_${safeRevision}`,
+    title: 'Jadwal praktikum berubah',
+    body: `${name}${classSuffix}: ${changeSummary}.`,
     data,
   };
 }

@@ -5,6 +5,7 @@ import {
   handleCancelAttendance,
   handleCloseSession,
   handleIssueAttendanceQr,
+  handleNotifySessionRescheduled,
   handleOpenSession,
   handleRevokeAttendanceQr,
 } from './domain/sessionControl.js';
@@ -190,6 +191,16 @@ export async function handleWorkerRequest(
 
     if (pathname === '/api/sessions/open') {
       const data = await handleOpenSession(auth, body, {
+        db,
+        env,
+        fetchImpl: deps.fetchImpl,
+        fcmSender: deps.fcmSender,
+      });
+      return jsonResponse(200, data, corsHeaders);
+    }
+
+    if (pathname === '/api/sessions/notify-rescheduled') {
+      const data = await handleNotifySessionRescheduled(auth, body, {
         db,
         env,
         fetchImpl: deps.fetchImpl,
