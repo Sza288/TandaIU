@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,7 +18,9 @@ import { useAslabDashboard } from '../../hooks/useAslabDashboard';
 import { getAslabClasses, type AslabClassLabel } from '../../services/aslabService';
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { ScheduleDoc, SessionDoc } from '../../types/praktikum';
+import { getEffectiveSessionStatus } from '../../utils/session';
 import { useAuthSession } from '../auth/AuthSessionContext';
+import { manageHref } from '../crud/crud.utils';
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 const DAY_FILTERS: { day: number | null; label: string }[] = [
@@ -392,6 +394,11 @@ export default function AslabSchedulesScreen() {
                     session={session}
                     bordered={index > 0}
                     labName={session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined}
+                    onMoveSchedule={
+                      getEffectiveSessionStatus(session, now) === 'terjadwal'
+                        ? () => router.push(manageHref('/assistant/manage/session-form', session.id))
+                        : undefined
+                    }
                   />
                 ))
               )}
@@ -494,11 +501,13 @@ function SessionRow({
   live,
   bordered,
   labName,
+  onMoveSchedule,
 }: {
   session: SessionDoc;
   live?: boolean;
   bordered?: boolean;
   labName?: string;
+  onMoveSchedule?: () => void;
 }) {
   return (
     <View style={[styles.scheduleRow, bordered && styles.rowBorder]}>
@@ -521,6 +530,16 @@ function SessionRow({
         <View style={styles.liveBadge}>
           <Text style={styles.liveBadgeText}>Dibuka</Text>
         </View>
+      ) : onMoveSchedule ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Pindah jadwal ${session.practicumName}`}
+          onPress={onMoveSchedule}
+          style={({ pressed }) => [styles.moveButton, pressed && styles.moveButtonPressed]}
+        >
+          <Ionicons name="calendar-outline" size={14} color={colors.primaryDark} />
+          <Text style={styles.moveButtonText}>Pindah Jadwal</Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -789,6 +808,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.successBg,
   },
   liveBadgeText: { color: colors.success, fontFamily: fonts.bold, fontSize: 11 },
+  moveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    borderWidth: 1,
+    borderColor: '#F3C7DA',
+  },
+  moveButtonPressed: {
+    backgroundColor: '#FBE5EE',
+  },
+  moveButtonText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 11.5,
+  },
   emptyInlineWrap: { paddingHorizontal: spacing.lg, paddingVertical: spacing.lg },
   emptyCard: {
     alignItems: 'center',
