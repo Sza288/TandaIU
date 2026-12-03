@@ -123,14 +123,15 @@ export default function EnrollmentManagementScreen() {
       <Stack.Screen options={{ headerShown: false }} />
       <ScreenHeader
         eyebrow="Peran Aslab"
-        title="Pendaftaran Praktikan"
+        title="Pendaftaran Manual Praktikan"
         onBack={() => goBackOr(router, '/assistant/manage')}
       />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.assignment}>
           <Ionicons name="information-circle-outline" size={18} color={colors.primaryDark} />
           <Text style={styles.assignmentText}>
-            Setujui pendaftaran praktikan sebelum mereka dapat didistribusikan ke kelas.
+            Setujui pendaftaran manual praktikan sebelum mereka dapat didistribusikan ke kelas.
+            Mahasiswa yang sudah ada di direktori tidak perlu didaftarkan ulang.
           </Text>
         </View>
 

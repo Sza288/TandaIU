@@ -822,6 +822,9 @@ service cloud.firestore {
         && request.resource.data.status == 'pending'
         && request.resource.data.email == get(userPath(uid)).data.email
         && request.resource.data.studentCode == get(userPath(uid)).data.studentCode
+        && !exists(
+          /databases/$(database)/documents/studentDirectory/$(uid)
+        )
         && request.resource.data.createdAt == request.resource.data.updatedAt
         && (
           !request.resource.data.keys().hasAny(['decidedAt'])
@@ -849,6 +852,9 @@ service cloud.firestore {
         || (
           isPraktikan()
           && request.auth.uid == uid
+          && !exists(
+            /databases/$(database)/documents/studentDirectory/$(uid)
+          )
           && validEnrollmentResubmission(resource.data, request.resource.data, uid)
         );
 
@@ -1173,7 +1179,10 @@ service cloud.firestore {
         || (
           isPraktikan()
           && request.auth.uid == praktikanId
-          && validDirectory(resource.data)
+          && (
+            resource == null
+            || validDirectory(resource.data)
+          )
         )
         || (
           isAssistant()

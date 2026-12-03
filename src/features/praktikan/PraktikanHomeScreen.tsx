@@ -18,7 +18,10 @@ import DashboardHeroCard from '../../components/DashboardHeroCard';
 import { usePraktikanAttendance } from '../../hooks/useAttendanceRecords';
 import { useEnrollments } from '../../hooks/useEnrollments';
 import { useFines } from '../../hooks/useFines';
-import { useMyPraktikanEnrollment } from '../../hooks/usePraktikanEnrollment';
+import {
+  useMyPraktikanEnrollment,
+  useMyStudentDirectory,
+} from '../../hooks/usePraktikanEnrollment';
 import { useSessions } from '../../hooks/useSessions';
 import { submitPraktikanEnrollment } from '../../services/praktikanEnrollmentService';
 import { useAuthSession } from '../auth/AuthSessionContext';
@@ -87,6 +90,7 @@ export default function PraktikanHomeScreen() {
   );
   const attendanceResult = usePraktikanAttendance(activePraktikanId);
   const myEnrollmentResult = useMyPraktikanEnrollment(activePraktikanId);
+  const myDirectoryResult = useMyStudentDirectory(activePraktikanId);
   const finesResult = useFines();
   const [enrollmentSemester, setEnrollmentSemester] = useState<number | null>(null);
   const [semesterPickerVisible, setSemesterPickerVisible] = useState(false);
@@ -142,7 +146,6 @@ export default function PraktikanHomeScreen() {
         session: sessionById.get(item.sessionId),
       }));
   }, [attendanceResult.data, sessionResult.data]);
-  const notificationCount = openSessions.length;
 
   const handleOpenSchedule = () => router.replace('/schedule/schedules' as Href);
   const handleOpenSessions = () => router.push('/schedule');
@@ -157,28 +160,46 @@ export default function PraktikanHomeScreen() {
     handleOpenSession(sessionId);
   };
 
+  const retryEnrollmentStatus = () => {
+    myEnrollmentResult.retry();
+    myDirectoryResult.retry();
+  };
+
   const myEnrollment = myEnrollmentResult.data;
-  const needsEnrollment = Boolean(activePraktikanId) && !myEnrollmentResult.loading
-    && !myEnrollmentResult.error && !myEnrollment;
-  const canResubmitEnrollment = myEnrollment?.status === 'rejected';
+  const directoryStudent = myDirectoryResult.data;
+  const enrollmentStatusLoading = myEnrollmentResult.loading || myDirectoryResult.loading;
+  const enrollmentStatusError = myEnrollmentResult.error ?? myDirectoryResult.error;
+  const enrollmentStatusResolved = !enrollmentStatusLoading && !enrollmentStatusError;
+  const directoryVerified = Boolean(directoryStudent);
+  const manualEnrollmentAccepted = myEnrollment?.status === 'accepted';
+  const needsEnrollment = Boolean(activePraktikanId)
+    && enrollmentStatusResolved
+    && !directoryVerified
+    && !myEnrollment;
+  const canResubmitEnrollment = !directoryVerified && myEnrollment?.status === 'rejected';
   const showEnrollmentForm = needsEnrollment || canResubmitEnrollment;
+  const showEnrollmentCard = Boolean(activePraktikanId)
+    && !myDirectoryResult.loading
+    && !directoryVerified
+    && (needsEnrollment || canResubmitEnrollment || Boolean(enrollmentStatusError));
   const enrollmentSemesterValue = enrollmentSemester ?? (canResubmitEnrollment ? myEnrollment?.semester ?? null : null);
-  const enrollmentIcon = myEnrollment?.status === 'accepted'
+  const enrollmentBadgeStatus = myEnrollment?.status ?? null;
+  const enrollmentIcon = enrollmentBadgeStatus === 'accepted'
     ? 'checkmark-circle-outline'
-    : myEnrollment?.status === 'rejected'
+    : enrollmentBadgeStatus === 'rejected'
       ? 'close-circle-outline'
       : 'hourglass-outline';
-  const enrollmentStatusLabel = !myEnrollment
+  const enrollmentStatusLabel = !enrollmentBadgeStatus
     ? 'Belum terdaftar'
-    : myEnrollment.status === 'accepted'
+    : enrollmentBadgeStatus === 'accepted'
       ? 'Disetujui'
-      : myEnrollment.status === 'rejected'
+      : enrollmentBadgeStatus === 'rejected'
         ? 'Ditolak'
         : 'Menunggu';
-  const enrollmentDescription = myEnrollmentResult.loading
+  const enrollmentDescription = enrollmentStatusLoading
     ? 'Memeriksa status pendaftaran praktikan...'
-    : myEnrollmentResult.error
-      ? `Gagal memuat status pendaftaran. ${myEnrollmentResult.error}`
+    : enrollmentStatusError
+      ? `Gagal memuat status pendaftaran. ${enrollmentStatusError}`
       : !myEnrollment
         ? 'Kamu belum terdaftar. Pilih semester lalu kirim pendaftaran untuk disetujui aslab.'
         : myEnrollment.status === 'accepted'
@@ -186,6 +207,7 @@ export default function PraktikanHomeScreen() {
           : myEnrollment.status === 'rejected'
             ? `Pendaftaran semester ${myEnrollment.semester} ditolak.${myEnrollment.rejectionReason ? ` ${myEnrollment.rejectionReason}` : ' Silakan kirim ulang.'}`
             : `Pendaftaran semester ${myEnrollment.semester} menunggu persetujuan aslab.`;
+  const notificationCount = openSessions.length + (myEnrollment ? 1 : 0);
   const semesterOptions = Array.from({ length: 8 }, (_, index) => {
     const value = index + 1;
     return {
@@ -293,97 +315,99 @@ export default function PraktikanHomeScreen() {
 
         {activePraktikan ? (
           <>
-            <View style={styles.enrollmentCard}>
-              <View style={styles.enrollmentHeader}>
-                <View style={styles.enrollmentIconCircle}>
-                  <Ionicons
-                    name={enrollmentIcon}
-                    size={20}
-                    color={myEnrollment?.status === 'rejected' ? colors.danger : colors.primaryDark}
-                  />
-                </View>
-                <View style={styles.enrollmentCopy}>
-                  <Text style={styles.enrollmentTitle}>Pendaftaran praktikan</Text>
-                  <Text style={styles.enrollmentDescription}>{enrollmentDescription}</Text>
-                </View>
-                {myEnrollment ? (
-                  <View style={[
-                    styles.enrollmentBadge,
-                    myEnrollment.status === 'accepted' && styles.enrollmentBadgeAccepted,
-                    myEnrollment.status === 'rejected' && styles.enrollmentBadgeRejected,
-                  ]}>
-                    <Text style={[
-                      styles.enrollmentBadgeText,
-                      myEnrollment.status === 'accepted' && styles.enrollmentBadgeTextAccepted,
-                      myEnrollment.status === 'rejected' && styles.enrollmentBadgeTextRejected,
-                    ]}>
-                      {enrollmentStatusLabel}
-                    </Text>
+            {showEnrollmentCard ? (
+              <View style={styles.enrollmentCard}>
+                <View style={styles.enrollmentHeader}>
+                  <View style={styles.enrollmentIconCircle}>
+                    <Ionicons
+                      name={enrollmentIcon}
+                      size={20}
+                      color={enrollmentBadgeStatus === 'rejected' ? colors.danger : colors.primaryDark}
+                    />
                   </View>
-                ) : null}
-              </View>
+                  <View style={styles.enrollmentCopy}>
+                    <Text style={styles.enrollmentTitle}>Pendaftaran praktikan</Text>
+                    <Text style={styles.enrollmentDescription}>{enrollmentDescription}</Text>
+                  </View>
+                  {enrollmentBadgeStatus ? (
+                    <View style={[
+                      styles.enrollmentBadge,
+                      enrollmentBadgeStatus === 'accepted' && styles.enrollmentBadgeAccepted,
+                      enrollmentBadgeStatus === 'rejected' && styles.enrollmentBadgeRejected,
+                    ]}>
+                      <Text style={[
+                        styles.enrollmentBadgeText,
+                        enrollmentBadgeStatus === 'accepted' && styles.enrollmentBadgeTextAccepted,
+                        enrollmentBadgeStatus === 'rejected' && styles.enrollmentBadgeTextRejected,
+                      ]}>
+                        {enrollmentStatusLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
 
-              {myEnrollmentResult.error ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Muat ulang status pendaftaran"
-                  onPress={myEnrollmentResult.retry}
-                  style={({ pressed }) => [
-                    styles.enrollmentSelect,
-                    pressed && styles.enrollmentSelectPressed,
-                  ]}
-                >
-                  <Ionicons name="refresh-outline" size={18} color={colors.primaryDark} />
-                  <Text style={styles.enrollmentSelectText}>Muat ulang status</Text>
-                </Pressable>
-              ) : null}
-
-              {showEnrollmentForm ? (
-                <>
+                {enrollmentStatusError ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Pilih semester pendaftaran"
-                    disabled={enrollmentSubmitting}
-                    onPress={() => setSemesterPickerVisible(true)}
+                    accessibilityLabel="Muat ulang status pendaftaran"
+                    onPress={retryEnrollmentStatus}
                     style={({ pressed }) => [
                       styles.enrollmentSelect,
                       pressed && styles.enrollmentSelectPressed,
                     ]}
                   >
-                    <Ionicons name="school-outline" size={18} color={colors.inkMuted} />
-                    <Text style={[
-                      styles.enrollmentSelectText,
-                      !enrollmentSemesterValue && styles.enrollmentSelectPlaceholder,
-                    ]}>
-                      {enrollmentSemesterValue
-                        ? `Semester ${enrollmentSemesterValue}`
-                        : 'Pilih semester praktikan'}
-                    </Text>
-                    <Ionicons name="chevron-down" size={18} color={colors.inkMuted} />
+                    <Ionicons name="refresh-outline" size={18} color={colors.primaryDark} />
+                    <Text style={styles.enrollmentSelectText}>Muat ulang status</Text>
                   </Pressable>
-                  {enrollmentSubmitError ? (
-                    <Text style={styles.enrollmentError}>{enrollmentSubmitError}</Text>
-                  ) : null}
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Kirim pendaftaran praktikan"
-                    disabled={enrollmentSubmitting}
-                    onPress={handleSubmitEnrollment}
-                    style={({ pressed }) => [
-                      styles.enrollmentSubmit,
-                      pressed && styles.enrollmentSubmitPressed,
-                      enrollmentSubmitting && styles.enrollmentSubmitDisabled,
-                    ]}
-                  >
-                    {enrollmentSubmitting ? (
-                      <ActivityIndicator color={colors.textOnPrimary} size="small" />
-                    ) : (
-                      <Text style={styles.enrollmentSubmitText}>Kirim pendaftaran</Text>
-                    )}
-                  </Pressable>
-                </>
-              ) : null}
-            </View>
+                ) : null}
+
+                {showEnrollmentForm ? (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Pilih semester pendaftaran"
+                      disabled={enrollmentSubmitting}
+                      onPress={() => setSemesterPickerVisible(true)}
+                      style={({ pressed }) => [
+                        styles.enrollmentSelect,
+                        pressed && styles.enrollmentSelectPressed,
+                      ]}
+                    >
+                      <Ionicons name="school-outline" size={18} color={colors.inkMuted} />
+                      <Text style={[
+                        styles.enrollmentSelectText,
+                        !enrollmentSemesterValue && styles.enrollmentSelectPlaceholder,
+                      ]}>
+                        {enrollmentSemesterValue
+                          ? `Semester ${enrollmentSemesterValue}`
+                          : 'Pilih semester praktikan'}
+                      </Text>
+                      <Ionicons name="chevron-down" size={18} color={colors.inkMuted} />
+                    </Pressable>
+                    {enrollmentSubmitError ? (
+                      <Text style={styles.enrollmentError}>{enrollmentSubmitError}</Text>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kirim pendaftaran praktikan"
+                      disabled={enrollmentSubmitting}
+                      onPress={handleSubmitEnrollment}
+                      style={({ pressed }) => [
+                        styles.enrollmentSubmit,
+                        pressed && styles.enrollmentSubmitPressed,
+                        enrollmentSubmitting && styles.enrollmentSubmitDisabled,
+                      ]}
+                    >
+                      {enrollmentSubmitting ? (
+                        <ActivityIndicator color={colors.textOnPrimary} size="small" />
+                      ) : (
+                        <Text style={styles.enrollmentSubmitText}>Kirim pendaftaran</Text>
+                      )}
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+            ) : null}
 
             <View style={styles.iconStripRow}>
               <QuickIcon icon="layers-outline" label="Sesi" onPress={handleOpenSessions} />
@@ -688,18 +712,47 @@ export default function PraktikanHomeScreen() {
                 }
               }}
             >
-              {openSessions.length === 0 && recentAttendances.length === 0 ? (
+              {notificationCount === 0 && recentAttendances.length === 0 ? (
                 <View style={styles.emptyCardBody}>
                   <View style={styles.emptyIconCircle}>
                     <Ionicons name="notifications-off-outline" size={22} color={colors.primaryDark} />
                   </View>
                   <Text style={styles.emptyTitle}>Belum ada notifikasi</Text>
                   <Text style={styles.emptyDescription}>
-                    Pengingat sesi presensi dibuka dan riwayat aktivitas terbaru akan tampil di sini.
+                    Info pendaftaran, pengingat sesi presensi dibuka, dan riwayat aktivitas terbaru
+                    akan tampil di sini.
                   </Text>
                 </View>
               ) : (
                 <>
+                  {myEnrollment ? (
+                    <View style={styles.notifRow}>
+                      <View style={manualEnrollmentAccepted ? styles.notifIconDone : styles.notifIconActive}>
+                        <Ionicons
+                          name={enrollmentIcon}
+                          size={18}
+                          color={enrollmentBadgeStatus === 'rejected' ? colors.danger : colors.primaryDark}
+                        />
+                      </View>
+                      <View style={styles.notifCopy}>
+                        <Text style={styles.notifTitle} numberOfLines={1}>
+                          {myEnrollment.status === 'accepted'
+                            ? 'Sudah terdaftar'
+                            : myEnrollment.status === 'rejected'
+                              ? 'Pendaftaran ditolak'
+                              : 'Menunggu persetujuan'}
+                        </Text>
+                        <Text style={styles.notifBody} numberOfLines={2}>
+                          {myEnrollment.status === 'accepted'
+                            ? `Pendaftaran praktikan semester ${myEnrollment.semester} telah disetujui aslab.`
+                            : myEnrollment.status === 'rejected'
+                              ? `Pendaftaran praktikan semester ${myEnrollment.semester} ditolak.${myEnrollment.rejectionReason ? ` ${myEnrollment.rejectionReason}` : ''} Silakan kirim ulang.`
+                              : `Pendaftaran praktikan semester ${myEnrollment.semester} sedang menunggu persetujuan aslab.`}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+
                   {openSessions.map((session) => (
                     <Pressable
                       key={`open-${session.id}`}

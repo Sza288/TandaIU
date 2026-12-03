@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import {
+  subscribeToMyStudentDirectory,
+  type StudentDirectoryRecord,
+} from '../services/enrollmentService';
+import {
   subscribeToMyPraktikanEnrollment,
   subscribeToPraktikanEnrollments,
   type PraktikanEnrollmentFilter,
@@ -89,6 +93,59 @@ export function useMyPraktikanEnrollment(
     }
 
     const unsubscribe = subscribeToMyPraktikanEnrollment(
+      trimmedUid,
+      (nextRecord) => {
+        setRecord(nextRecord);
+        setErrorState(null);
+        setResolvedUid(trimmedUid);
+      },
+      (message) => {
+        setRecord(null);
+        setErrorState(message);
+        setResolvedUid(trimmedUid);
+      },
+    );
+
+    return unsubscribe;
+  }, [reloadKey, trimmedUid]);
+
+  const retry = useCallback(() => {
+    setRecord(null);
+    setErrorState(null);
+    setResolvedUid(null);
+    setReloadKey((value) => value + 1);
+  }, []);
+
+  return { data, loading, error, retry };
+}
+
+export type UseMyStudentDirectoryResult = {
+  data: StudentDirectoryRecord | null;
+  loading: boolean;
+  error: string | null;
+  retry: () => void;
+};
+
+export function useMyStudentDirectory(
+  uid: string | null | undefined,
+): UseMyStudentDirectoryResult {
+  const trimmedUid = uid?.trim() ?? '';
+  const [record, setRecord] = useState<StudentDirectoryRecord | null>(null);
+  const [errorState, setErrorState] = useState<string | null>(null);
+  const [resolvedUid, setResolvedUid] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  const resolved = Boolean(trimmedUid) && resolvedUid === trimmedUid;
+  const loading = Boolean(trimmedUid) && !resolved;
+  const data = resolved ? record : null;
+  const error = resolved ? errorState : null;
+
+  useEffect(() => {
+    if (!trimmedUid) {
+      return undefined;
+    }
+
+    const unsubscribe = subscribeToMyStudentDirectory(
       trimmedUid,
       (nextRecord) => {
         setRecord(nextRecord);

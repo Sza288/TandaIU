@@ -161,13 +161,20 @@ export async function submitPraktikanEnrollment(
   }
 
   const reference = doc(db, COLLECTIONS.praktikanEnrollments, user.uid);
-  const existingSnapshot = await getDoc(reference);
+  const directoryReference = doc(db, COLLECTIONS.studentDirectory, user.uid);
+  const [existingSnapshot, directorySnapshot] = await Promise.all([
+    getDoc(reference),
+    getDoc(directoryReference),
+  ]);
   const now = new Date().toISOString();
 
   if (existingSnapshot.exists()) {
     const existing = mapPraktikanEnrollment(existingSnapshot.id, existingSnapshot.data());
     if (existing.status !== 'rejected') {
       return existing;
+    }
+    if (directorySnapshot.exists()) {
+      throw new Error('Data praktikan sudah terdaftar di direktori. Tidak perlu mendaftar ulang.');
     }
 
     await updateDoc(reference, {
@@ -185,6 +192,10 @@ export async function submitPraktikanEnrollment(
       decidedBy: null,
       rejectionReason: null,
     };
+  }
+
+  if (directorySnapshot.exists()) {
+    throw new Error('Data praktikan sudah terdaftar di direktori. Tidak perlu mendaftar ulang.');
   }
 
   const record: Omit<PraktikanEnrollmentDoc, 'id'> = {

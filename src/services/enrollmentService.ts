@@ -69,6 +69,44 @@ export function subscribeToStudentDirectory(
   );
 }
 
+export function subscribeToMyStudentDirectory(
+  uid: string,
+  onData: (student: StudentDirectoryRecord | null) => void,
+  onError?: EnrollmentErrorHandler,
+): Unsubscribe {
+  const trimmedUid = uid.trim();
+  if (!trimmedUid) {
+    onData(null);
+    return () => undefined;
+  }
+
+  return onSnapshot(
+    doc(db, 'studentDirectory', trimmedUid),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snapshot.data();
+      const semester = parseSemester(data.semester);
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
+      const studentCode = typeof data.studentCode === 'string' ? data.studentCode.trim() : '';
+      if (!semester || !name || !studentCode) {
+        onData(null);
+        return;
+      }
+      onData({
+        uid: snapshot.id,
+        name,
+        studentCode,
+        semester,
+        semesterParity: data.semesterParity === 'ganjil' ? 'ganjil' : 'genap',
+      });
+    },
+    (error) => onError?.(describeEnrollmentListenerError(error)),
+  );
+}
+
 export async function createEnrollment(
   student: StudentDirectoryRecord,
   classId: string,

@@ -97,6 +97,26 @@ const directoryRecord = (name: string, studentCode: string, semester: number) =>
   semesterParity: parityFor(semester),
 });
 
+const praktikanEnrollmentRecord = (
+  uid: string,
+  name: string,
+  studentCode: string,
+  semester: number,
+) => ({
+  uid,
+  name,
+  email: `${name.toLowerCase().replaceAll(' ', '.')}@example.test`,
+  studentCode,
+  semester,
+  semesterParity: parityFor(semester),
+  status: 'pending',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  decidedAt: null,
+  decidedBy: null,
+  rejectionReason: null,
+});
+
 const permitRecord = (sessionId: string, studentId: string, studentName: string) => ({
   sessionId,
   studentId,
@@ -162,6 +182,7 @@ async function seed(): Promise<void> {
       ['users', 'student-even', userRecord('praktikan', 'Mahasiswa Genap', '456')],
       ['users', 'student-even-new', userRecord('praktikan', 'Mahasiswa Genap Baru', '457')],
       ['users', 'student-outside', userRecord('praktikan', 'Mahasiswa Luar', '789')],
+      ['users', 'student-manual', userRecord('praktikan', 'Mahasiswa Manual', '999')],
       ['courseCatalog', 'course-1', courseRecord(1)],
       ['courseCatalog', 'course-2', courseRecord(2)],
       ['classes', 'class-ganjil', classRecord('asprak-odd', 1)],
@@ -301,6 +322,10 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
     expect((await getDoc(doc(student, 'studentDirectory/student-enrolled'))).exists()).toBe(true);
     await expect(getDoc(doc(student, 'studentDirectory/student-even')))
       .rejects.toMatchObject({ code: 'permission-denied' });
+    const manualStudent = environment.authenticatedContext('student-manual').firestore();
+    expect((await getDoc(doc(manualStudent, 'studentDirectory/student-manual'))).exists()).toBe(false);
+    await expect(getDoc(doc(manualStudent, 'studentDirectory/student-enrolled')))
+      .rejects.toMatchObject({ code: 'permission-denied' });
     expect((await getDocs(query(
       collection(odd, 'studentDirectory'), where('semesterParity', '==', 'ganjil'),
     ))).size).toBe(3);
@@ -311,6 +336,20 @@ describeWithEmulator('Firestore Revisi 3 dan 4 access rules', () => {
       .rejects.toMatchObject({ code: 'permission-denied' });
     await expect(deleteDoc(doc(odd, 'studentDirectory/student-enrolled')))
       .rejects.toMatchObject({ code: 'permission-denied' });
+  });
+
+  it('accepts manual enrollment only when the student is not in the directory', async () => {
+    const manualStudent = environment.authenticatedContext('student-manual').firestore();
+    const directoryStudent = environment.authenticatedContext('student-enrolled').firestore();
+
+    await expect(setDoc(
+      doc(manualStudent, 'praktikanEnrollments/student-manual'),
+      praktikanEnrollmentRecord('student-manual', 'Mahasiswa Manual', '999', 1),
+    )).resolves.toBeUndefined();
+    await expect(setDoc(
+      doc(directoryStudent, 'praktikanEnrollments/student-enrolled'),
+      praktikanEnrollmentRecord('student-enrolled', 'Mahasiswa Terdaftar', '123', 1),
+    )).rejects.toMatchObject({ code: 'permission-denied' });
   });
 
   it('isolates class reads and CRUD by owner, claim parity, and catalog semester', async () => {
