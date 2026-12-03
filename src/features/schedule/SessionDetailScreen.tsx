@@ -365,7 +365,7 @@ export default function SessionDetailScreen() {
       router.back();
       return;
     }
-    router.replace('/schedule/schedules');
+    router.replace(profile?.role === 'aslab' ? '/aslab/schedules' : '/schedule/schedules');
   };
 
   const showActionResult = (
@@ -1130,7 +1130,7 @@ export default function SessionDetailScreen() {
             {profile?.role === 'aslab' && effectiveStatus === 'terjadwal' ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Pindah Jadwal Sesi"
+                accessibilityLabel="Pindah Sesi"
                 onPress={() =>
                   router.push(manageHref('/assistant/manage/session-form', session.id))
                 }
@@ -1140,7 +1140,7 @@ export default function SessionDetailScreen() {
                 ]}
               >
                 <Ionicons name="calendar-outline" size={18} color={colors.primaryDark} />
-                <Text style={styles.moveScheduleText}>Pindah Jadwal Sesi</Text>
+                <Text style={styles.moveScheduleText}>Pindah Sesi</Text>
               </Pressable>
             ) : null}
           </View>

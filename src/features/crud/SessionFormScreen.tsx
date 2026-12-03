@@ -307,12 +307,12 @@ export default function SessionFormScreen() {
   };
 
   if (!ready) {
-    return <FormLoadingScreen title={isEdit ? 'Pindah Jadwal Sesi' : 'Tambah Sesi'} />;
+    return <FormLoadingScreen title={isEdit ? 'Pindah Sesi' : 'Tambah Sesi'} />;
   }
 
   return (
     <FormScaffold
-      title={isEdit ? 'Pindah Jadwal Sesi' : 'Tambah Sesi'}
+      title={isEdit ? 'Pindah Sesi' : 'Tambah Sesi'}
       submitLabel="Simpan Sesi"
       onSubmit={() => {
         void handleSubmit();

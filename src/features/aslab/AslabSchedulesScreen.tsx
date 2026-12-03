@@ -324,9 +324,21 @@ export default function AslabSchedulesScreen() {
                       ? labNameById.get(schedule.laboratoryId)
                       : undefined;
                     return (
-                      <View
+                      <Pressable
                         key={schedule.id}
-                        style={[styles.scheduleRow, index > 0 && styles.rowBorder]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Detail jadwal ${courseLabel}`}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/schedule/schedule/[id]',
+                            params: { id: schedule.id },
+                          })
+                        }
+                        style={({ pressed }) => [
+                          styles.scheduleRow,
+                          index > 0 && styles.rowBorder,
+                          pressed && styles.rowPressed,
+                        ]}
                       >
                         <View style={styles.timePill}>
                           <Text style={styles.timeStart}>{schedule.startTime}</Text>
@@ -343,7 +355,8 @@ export default function AslabSchedulesScreen() {
                             ].filter(Boolean).join(' · ') || 'Detail kelas belum tersedia'}
                           </Text>
                         </View>
-                      </View>
+                        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
+                      </Pressable>
                     );
                   })}
                 </View>
@@ -371,6 +384,9 @@ export default function AslabSchedulesScreen() {
                     live
                     bordered={index > 0}
                     labName={session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined}
+                    onPress={() =>
+                      router.push({ pathname: '/schedule/[id]', params: { id: session.id } })
+                    }
                   />
                 ))
               )}
@@ -394,6 +410,9 @@ export default function AslabSchedulesScreen() {
                     session={session}
                     bordered={index > 0}
                     labName={session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined}
+                    onPress={() =>
+                      router.push({ pathname: '/schedule/[id]', params: { id: session.id } })
+                    }
                     onMoveSchedule={
                       getEffectiveSessionStatus(session, now) === 'terjadwal'
                         ? () => router.push(manageHref('/assistant/manage/session-form', session.id))
@@ -501,16 +520,27 @@ function SessionRow({
   live,
   bordered,
   labName,
+  onPress,
   onMoveSchedule,
 }: {
   session: SessionDoc;
   live?: boolean;
   bordered?: boolean;
   labName?: string;
+  onPress?: () => void;
   onMoveSchedule?: () => void;
 }) {
   return (
-    <View style={[styles.scheduleRow, bordered && styles.rowBorder]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Detail sesi ${session.practicumName}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.scheduleRow,
+        bordered && styles.rowBorder,
+        pressed && styles.rowPressed,
+      ]}
+    >
       <View style={styles.iconTile}>
         <Ionicons
           name={live ? 'book-outline' : 'calendar-outline'}
@@ -533,15 +563,18 @@ function SessionRow({
       ) : onMoveSchedule ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Pindah jadwal ${session.practicumName}`}
+          accessibilityLabel={`Pindah sesi ${session.practicumName}`}
           onPress={onMoveSchedule}
           style={({ pressed }) => [styles.moveButton, pressed && styles.moveButtonPressed]}
         >
           <Ionicons name="calendar-outline" size={14} color={colors.primaryDark} />
-          <Text style={styles.moveButtonText}>Pindah Jadwal</Text>
+          <Text style={styles.moveButtonText}>Pindah Sesi</Text>
         </Pressable>
       ) : null}
-    </View>
+      {!onMoveSchedule ? (
+        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
+      ) : null}
+    </Pressable>
   );
 }
 
