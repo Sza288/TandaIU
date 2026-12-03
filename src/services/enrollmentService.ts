@@ -6,6 +6,7 @@ import {
   onSnapshot,
   query,
   runTransaction,
+  serverTimestamp,
   where,
   type DocumentData,
   type Firestore,
@@ -14,7 +15,6 @@ import {
 } from 'firebase/firestore';
 
 import { auth, db } from '../lib/firebase';
-import { createBackendCallable, getBackendTransportMode } from './backendClient';
 import type { Semester } from '../types';
 
 export const ENROLLMENTS_COLLECTION = 'enrollments';
@@ -64,6 +64,44 @@ export function subscribeToStudentDirectory(
         return [{ uid: item.id, name, studentCode, semester, semesterParity: parity }];
       });
       onData(records.sort((a, b) => a.name.localeCompare(b.name, 'id')));
+    },
+    (error) => onError?.(describeEnrollmentListenerError(error)),
+  );
+}
+
+export function subscribeToMyStudentDirectory(
+  uid: string,
+  onData: (student: StudentDirectoryRecord | null) => void,
+  onError?: EnrollmentErrorHandler,
+): Unsubscribe {
+  const trimmedUid = uid.trim();
+  if (!trimmedUid) {
+    onData(null);
+    return () => undefined;
+  }
+
+  return onSnapshot(
+    doc(db, 'studentDirectory', trimmedUid),
+    (snapshot) => {
+      if (!snapshot.exists()) {
+        onData(null);
+        return;
+      }
+      const data = snapshot.data();
+      const semester = parseSemester(data.semester);
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
+      const studentCode = typeof data.studentCode === 'string' ? data.studentCode.trim() : '';
+      if (!semester || !name || !studentCode) {
+        onData(null);
+        return;
+      }
+      onData({
+        uid: snapshot.id,
+        name,
+        studentCode,
+        semester,
+        semesterParity: data.semesterParity === 'ganjil' ? 'ganjil' : 'genap',
+      });
     },
     (error) => onError?.(describeEnrollmentListenerError(error)),
   );
@@ -328,24 +366,15 @@ async function readSessionRosterFromFirestore(
 ): Promise<SessionEnrollmentRoster> {
   const user = auth.currentUser;
   if (!user) throw new Error('Sesi pengguna tidak tersedia.');
-  const profile = await getDoc(doc(database, 'users', user.uid));
+  const [profile, sessionSnapshot] = await Promise.all([
+    getDoc(doc(database, 'users', user.uid)),
+    getDoc(doc(database, 'sessions', sessionId)),
+  ]);
   if (!profile.exists() || profile.data().active === false) {
     throw new Error('Profil pengguna tidak aktif atau tidak tersedia.');
   }
-  const role = profile.data().role;
-  if (role !== 'aslab' && getBackendTransportMode() === 'worker') {
-    const readRosterRemote = createBackendCallable<
-      { sessionId: string; classId?: string; scheduleId?: string },
-      SessionEnrollmentRoster
-    >('readSessionRoster');
-    return readRosterRemote({
-      sessionId,
-      ...(requestedClassId ? { classId: requestedClassId } : {}),
-      ...(requestedScheduleId ? { scheduleId: requestedScheduleId } : {}),
-    });
-  }
-  const sessionSnapshot = await getDoc(doc(database, 'sessions', sessionId));
   if (!sessionSnapshot.exists()) throw new Error('Sesi praktikum tidak ditemukan.');
+  const role = profile.data().role;
   const session = sessionSnapshot.data();
   if (role === 'asprak' || role === 'asisten' || role === 'assistant') {
     if (session.assistantUid !== user.uid) throw new Error('Anda tidak berwenang membaca roster sesi ini.');
@@ -427,7 +456,7 @@ async function readSessionRosterFromFirestore(
       scheduleEnrollmentByUid.set(data.praktikanId, data);
     }
   });
-  let requiresManualReview = false;
+  const requiresManualReview = false;
   const legacyRows = enrollmentSnapshot?.docs.flatMap((item) => {
     const data = item.data();
     if (data.active === false || typeof data.praktikanId !== 'string') return [];
@@ -435,11 +464,7 @@ async function readSessionRosterFromFirestore(
     if (Array.isArray(data.scheduleIds)) {
       return data.scheduleIds.includes(targetScheduleId) ? [{ item, data, legacy: true }] : [];
     }
-    if (schedules.length === 1 && schedules[0].id === targetScheduleId) {
-      return [{ item, data, legacy: true }];
-    }
-    requiresManualReview = true;
-    return [];
+    return [{ item, data, legacy: true }];
   }) ?? [];
   const scheduleRows: { item: { id: string }; data: DocumentData; legacy: boolean }[] = [...scheduleEnrollmentByUid.entries()]
     .filter(([, data]) => data.active === true)
@@ -486,61 +511,193 @@ function requireAuthenticatedAslab(): string {
   return user.uid;
 }
 
-export type TransferScheduleEnrollmentInput = {
-  praktikanUid: string;
-  toScheduleId: string;
-  fromClassId?: string;
-};
-
-const addStudentToScheduleRemote = createBackendCallable<
-  ScheduleEnrollmentMutationInput,
-  { ok: true; scheduleId: string; classId: string; praktikanUid: string; revision: number }
->('addStudentToSchedule');
-
-const removeStudentFromScheduleRemote = createBackendCallable<
-  ScheduleEnrollmentMutationInput,
-  { ok: true; scheduleId: string; classId: string; praktikanUid: string; revision: number }
->('removeStudentFromSchedule');
-
-const transferStudentScheduleRemote = createBackendCallable<
-  TransferScheduleEnrollmentInput,
-  {
-    ok: true;
-    praktikanUid: string;
-    fromClassId: string;
-    toClassId: string;
-    toScheduleId: string;
-    deactivatedScheduleIds: string[];
-    revision: number;
+async function resolveAslabSchedule(scheduleId: string) {
+  const scheduleSnapshot = await getDoc(doc(db, 'schedules', scheduleId));
+  if (!scheduleSnapshot.exists()) throw new Error('Jadwal praktikum tidak ditemukan.');
+  const schedule = scheduleSnapshot.data();
+  if (typeof schedule.classId !== 'string' || typeof schedule.courseId !== 'string'
+    || typeof schedule.laboratoryId !== 'string') {
+    throw new Error('Jadwal belum memiliki kelas, mata kuliah, atau laboratorium yang valid.');
   }
->('transferStudentSchedule');
+  const classSchedules = await getDocs(query(
+    collection(db, 'schedules'),
+    where('classId', '==', schedule.classId),
+  ));
+  return { scheduleSnapshot, schedule, classSchedules };
+}
 
 export async function addStudentToSchedule({
   praktikanUid,
   scheduleId,
 }: ScheduleEnrollmentMutationInput): Promise<void> {
-  requireAuthenticatedAslab();
-  await addStudentToScheduleRemote({ praktikanUid, scheduleId });
+  const uid = requireAuthenticatedAslab();
+  const { schedule } = await resolveAslabSchedule(scheduleId);
+  const enrollmentRef = doc(db, ENROLLMENTS_COLLECTION, `${schedule.classId}_${praktikanUid}`);
+  const scheduleEnrollmentRef = doc(
+    db,
+    SCHEDULE_ENROLLMENTS_COLLECTION,
+    `${scheduleId}_${praktikanUid}`,
+  );
+  await runTransaction(db, async (transaction) => {
+    const scheduleRef = doc(db, 'schedules', scheduleId);
+    const classRef = doc(db, 'classes', schedule.classId);
+    const laboratoryRef = doc(db, 'laboratories', schedule.laboratoryId);
+    const directoryRef = doc(db, 'studentDirectory', praktikanUid);
+    const signalRef = doc(db, 'rosterSignals', scheduleId);
+    const [actor, scheduleDoc, classDoc, laboratory, directory, enrollment, scheduleEnrollment, signal] = await Promise.all([
+      transaction.get(doc(db, 'users', uid)),
+      transaction.get(scheduleRef),
+      transaction.get(classRef),
+      transaction.get(laboratoryRef),
+      transaction.get(directoryRef),
+      transaction.get(enrollmentRef),
+      transaction.get(scheduleEnrollmentRef),
+      transaction.get(signalRef),
+    ]);
+    if (actor.data()?.role !== 'aslab' || actor.data()?.active === false) {
+      throw new Error('Fitur ini hanya tersedia untuk Aslab aktif.');
+    }
+    if (!scheduleDoc.exists() || !classDoc.exists() || !laboratory.exists() || !directory.exists()) {
+      throw new Error('Jadwal, kelas, laboratorium, atau identitas praktikan tidak tersedia.');
+    }
+    const currentSchedule = scheduleDoc.data();
+    const classData = classDoc.data();
+    const labData = laboratory.data();
+    const student = directory.data();
+    if (currentSchedule.classId !== schedule.classId
+      || currentSchedule.courseId !== schedule.courseId
+      || currentSchedule.laboratoryId !== schedule.laboratoryId
+      || classData.courseId !== schedule.courseId
+      || typeof classData.assistantUid !== 'string' || !classData.assistantUid
+      || classData.semester !== student.semester
+      || classData.semesterParity !== student.semesterParity
+      || typeof student.name !== 'string' || !student.name.trim()
+      || typeof student.studentCode !== 'string' || !student.studentCode.trim()
+      || labData.isActive === false
+      || !Array.isArray(labData.courseIds)
+      || !labData.courseIds.includes(schedule.courseId)) {
+      throw new Error('Praktikan atau jadwal tidak sesuai dengan kelas, mata kuliah, dan laboratorium.');
+    }
+
+    const existing = enrollment.data();
+    if (existing && (existing.classId !== schedule.classId
+      || existing.praktikanId !== praktikanUid
+      || existing.courseId !== schedule.courseId)) {
+      throw new Error('Data enrollment yang sudah ada tidak konsisten.');
+    }
+    if (scheduleEnrollment.exists() && scheduleEnrollment.data().active === true) {
+      throw new Error('Mahasiswa sudah terdaftar pada jadwal ini.');
+    }
+    if (existing?.active !== false
+      && Array.isArray(existing?.scheduleIds)
+      && existing.scheduleIds.includes(scheduleId)) {
+      throw new Error('Mahasiswa sudah terdaftar pada jadwal ini.');
+    }
+    transaction.set(enrollmentRef, {
+      praktikanId: praktikanUid,
+      praktikanName: student.name.trim(),
+      studentCode: student.studentCode.trim(),
+      classId: schedule.classId,
+      courseId: schedule.courseId,
+      semester: student.semester,
+      semesterParity: student.semesterParity,
+      active: true,
+      createdAt: existing?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.set(scheduleEnrollmentRef, {
+      scheduleId,
+      praktikanId: praktikanUid,
+      classId: schedule.classId,
+      courseId: schedule.courseId,
+      laboratoryId: schedule.laboratoryId,
+      assistantUid: classData.assistantUid,
+      semester: student.semester,
+      semesterParity: student.semesterParity,
+      active: true,
+      createdAt: scheduleEnrollment.data()?.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.set(signalRef, {
+      scheduleId,
+      classId: schedule.classId,
+      laboratoryId: schedule.laboratoryId,
+      updatedAt: serverTimestamp(),
+      revision: (typeof signal.data()?.revision === 'number' ? signal.data()?.revision : 0) + 1,
+    });
+  });
 }
 
 export async function removeStudentFromSchedule({
   praktikanUid,
   scheduleId,
 }: ScheduleEnrollmentMutationInput): Promise<void> {
-  requireAuthenticatedAslab();
-  await removeStudentFromScheduleRemote({ praktikanUid, scheduleId });
-}
-
-export async function transferStudentSchedule({
-  praktikanUid,
-  toScheduleId,
-  fromClassId,
-}: TransferScheduleEnrollmentInput): Promise<void> {
-  requireAuthenticatedAslab();
-  await transferStudentScheduleRemote({
-    praktikanUid,
-    toScheduleId,
-    ...(fromClassId ? { fromClassId } : {}),
+  const uid = requireAuthenticatedAslab();
+  const { schedule, classSchedules } = await resolveAslabSchedule(scheduleId);
+  const enrollmentRef = doc(db, ENROLLMENTS_COLLECTION, `${schedule.classId}_${praktikanUid}`);
+  const scheduleEnrollmentRef = doc(
+    db,
+    SCHEDULE_ENROLLMENTS_COLLECTION,
+    `${scheduleId}_${praktikanUid}`,
+  );
+  await runTransaction(db, async (transaction) => {
+    const [actor, currentSchedule, classSnapshot, enrollment, scheduleEnrollment, signal] = await Promise.all([
+      transaction.get(doc(db, 'users', uid)),
+      transaction.get(doc(db, 'schedules', scheduleId)),
+      transaction.get(doc(db, 'classes', schedule.classId)),
+      transaction.get(enrollmentRef),
+      transaction.get(scheduleEnrollmentRef),
+      transaction.get(doc(db, 'rosterSignals', scheduleId)),
+    ]);
+    if (actor.data()?.role !== 'aslab' || actor.data()?.active === false) {
+      throw new Error('Fitur ini hanya tersedia untuk Aslab aktif.');
+    }
+    if (!currentSchedule.exists() || !classSnapshot.exists() || !enrollment.exists()) {
+      throw new Error('Jadwal atau enrollment tidak ditemukan.');
+    }
+    if (classSnapshot.data().courseId !== schedule.courseId) {
+      throw new Error('Jadwal tidak lagi cocok dengan mata kuliah kelas.');
+    }
+    if (typeof classSnapshot.data().assistantUid !== 'string' || !classSnapshot.data().assistantUid) {
+      throw new Error('Kelas belum memiliki Asprak penanggung jawab yang valid.');
+    }
+    const record = enrollment.data();
+    if (record.classId !== schedule.classId || record.praktikanId !== praktikanUid
+      || record.courseId !== schedule.courseId) {
+      throw new Error('Data enrollment yang sudah ada tidak konsisten.');
+    }
+    const legacyScheduleIds = Array.isArray(record.scheduleIds)
+      ? record.scheduleIds.filter((item): item is string => typeof item === 'string')
+      : [];
+    const legacyEnrolled = record.active !== false
+      && (legacyScheduleIds.includes(scheduleId)
+        || (record.scheduleIds === undefined
+          && classSchedules.size === 1
+          && classSchedules.docs[0]?.id === scheduleId));
+    if ((scheduleEnrollment.exists() && scheduleEnrollment.data().active !== true)
+      || (!scheduleEnrollment.exists() && !legacyEnrolled)) {
+      throw new Error('Mahasiswa tidak terdaftar pada jadwal ini.');
+    }
+    transaction.set(scheduleEnrollmentRef, {
+      scheduleId,
+      praktikanId: praktikanUid,
+      classId: schedule.classId,
+      courseId: schedule.courseId,
+      laboratoryId: schedule.laboratoryId,
+      assistantUid: classSnapshot.data().assistantUid,
+      semester: classSnapshot.data().semester,
+      semesterParity: classSnapshot.data().semesterParity,
+      active: false,
+      createdAt: scheduleEnrollment.data()?.createdAt ?? record.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    transaction.set(doc(db, 'rosterSignals', scheduleId), {
+      scheduleId,
+      classId: schedule.classId,
+      laboratoryId: schedule.laboratoryId,
+      updatedAt: serverTimestamp(),
+      revision: (typeof signal.data()?.revision === 'number' ? signal.data()?.revision : 0) + 1,
+    });
   });
 }
 
@@ -630,18 +787,9 @@ export function subscribeToScheduleRoster(
         }
       },
       (error) => {
-        if (disposed) return;
-        const code = typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-        if (code.includes('permission-denied') && options.fetchOnFirstSnapshot && firstSnapshot) {
-          firstSnapshot = false;
-          void executeFetch(targetScheduleId).then((roster) => {
-            if (roster && !disposed) onData(roster);
-          });
-          return;
+        if (!disposed) {
+          onError?.(describeEnrollmentListenerError(error));
         }
-        onError?.(describeEnrollmentListenerError(error));
       },
     );
   };

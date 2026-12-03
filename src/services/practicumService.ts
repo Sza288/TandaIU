@@ -19,6 +19,7 @@ import { courses } from "../data/courses";
 import { dosen } from "../data/dosen";
 import type { SessionStatus } from "../types";
 import { firestoreDateToIso, isoToFirestoreDate } from "../utils/firestoreDate";
+import { markRecentlyCreated } from "../utils/recentOrder";
 import {
   COLLECTIONS,
   type ClassDoc,
@@ -460,6 +461,7 @@ export async function createSchedule(
       collection(db, COLLECTIONS.schedules),
       payload,
     );
+    markRecentlyCreated('schedules', reference.id);
     return { id: reference.id, ...payload };
   });
 }
@@ -723,6 +725,7 @@ export async function generateSessionsFromSchedule(
         startsAt: isoToFirestoreDate(payload.startsAt),
         endsAt: isoToFirestoreDate(payload.endsAt),
       });
+      markRecentlyCreated('sessions', reference.id);
       created.push(reference.id);
     } catch (error) {
       if (isPermissionDenied(error)) {
@@ -835,6 +838,7 @@ export async function createSession(input: SessionInput): Promise<SessionDoc> {
       startsAt: isoToFirestoreDate(payload.startsAt),
       endsAt: isoToFirestoreDate(payload.endsAt),
     });
+    markRecentlyCreated('sessions', reference.id);
     return { id: reference.id, ...payload };
   });
 }
@@ -863,7 +867,6 @@ export async function updateSession(
   ) {
     throw new Error("Semester kelas belum dikonfigurasi.");
   }
-  const scheduleId = await resolveScheduleIdForSession(input, classDoc);
   const laboratoryId = await resolveLaboratoryForCourse(
     input.laboratoryId ?? current.laboratoryId ?? '',
     classDoc.courseId,
@@ -873,11 +876,7 @@ export async function updateSession(
     : false;
   const keptLaboratoryId =
     laboratoryId ?? (currentLaboratoryExists ? current.laboratoryId : undefined);
-  const selectedSchedule = await getScheduleById(scheduleId);
-  if (!selectedSchedule || selectedSchedule.laboratoryId !== laboratoryId) {
-    throw new Error('Sesi harus menggunakan laboratorium dari jadwal yang dipilih.');
-  }
-  const keptScheduleId = scheduleId;
+  const keptScheduleId = current.scheduleId;
 
   const payload: Omit<SessionDoc, "id"> = {
     classId: classDoc.id,
@@ -905,6 +904,30 @@ export async function updateSession(
     if (!keptLaboratoryId) updatePayload.laboratoryId = deleteField();
     if (!keptScheduleId) updatePayload.scheduleId = deleteField();
     await updateDoc(doc(db, COLLECTIONS.sessions, id), updatePayload);
+
+    const changedFields: string[] = [];
+    if (Date.parse(current.startsAt) !== Date.parse(payload.startsAt)) {
+      changedFields.push('startsAt');
+    }
+    if (Date.parse(current.endsAt) !== Date.parse(payload.endsAt)) {
+      changedFields.push('endsAt');
+    }
+    if ((current.laboratoryId ?? '') !== (keptLaboratoryId ?? '')) {
+      changedFields.push('laboratoryId');
+    }
+    if (changedFields.length > 0 && process.env.EXPO_PUBLIC_BACKEND_BASE_URL?.trim()) {
+      try {
+        const { createBackendCallable } = await import('./backendClient');
+        const notifyRescheduled = createBackendCallable<
+          { sessionId: string; changedFields: string[] },
+          { ok: true; notifiedCount: number }
+        >('notifySessionRescheduled');
+        await notifyRescheduled({ sessionId: id, changedFields });
+      } catch {
+        // Kegagalan notifikasi tidak boleh membatalkan pemindahan sesi yang sudah tersimpan.
+      }
+    }
+
     return { id, ...payload };
   });
 }

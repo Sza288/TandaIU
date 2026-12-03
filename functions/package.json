@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "serve": "npm run build && firebase emulators:start --only functions,firestore,auth",
-    "test": "npm run build && node --test test/*.test.cjs lib/test/payload.test.js lib/test/messages.test.js lib/test/recipients.test.js lib/test/sendTokens.test.js lib/test/admin.test.js lib/test/sessionOpened.test.js lib/test/scheduleChanged.test.js lib/test/permitResult.test.js lib/test/payments.test.js"
+    "test": "npm run build && node --test test/*.test.cjs lib/test/payload.test.js lib/test/messages.test.js lib/test/recipients.test.js lib/test/sendTokens.test.js lib/test/admin.test.js lib/test/sessionOpened.test.js lib/test/sessionChanged.test.js lib/test/scheduleChanged.test.js lib/test/permitResult.test.js lib/test/payments.test.js"
   },
   "engines": {
     "node": "22"

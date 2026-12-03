@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,10 +15,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import BottomNav from '../../components/BottomNav';
 import { useAslabCourseCatalog } from '../../hooks/useAslabCourseCatalog';
 import { useAslabDashboard } from '../../hooks/useAslabDashboard';
-import { getAslabClasses, type AslabClassLabel } from '../../services/aslabService';
+import { useClasses } from '../../hooks/useClasses';
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { ScheduleDoc, SessionDoc } from '../../types/praktikum';
+import { compareByRecentFirst } from '../../utils/recentOrder';
+import { getEffectiveSessionStatus } from '../../utils/session';
 import { useAuthSession } from '../auth/AuthSessionContext';
+import { manageHref } from '../crud/crud.utils';
 
 const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'] as const;
 const DAY_FILTERS: { day: number | null; label: string }[] = [
@@ -45,36 +48,27 @@ export default function AslabSchedulesScreen() {
   const aslabUid = profile?.role === 'aslab' ? profile.uid : null;
   const dashboard = useAslabDashboard(aslabUid);
   const courseCatalog = useAslabCourseCatalog(aslabUid);
+  const classesResult = useClasses();
   const [selectedCourseId, setSelectedCourseId] = useState('');
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<ScheduleTab>('mingguan');
-  const [classLabels, setClassLabels] = useState<AslabClassLabel[]>([]);
   const [now, setNow] = useState(() => Date.now());
 
   useFocusEffect(useCallback(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
-    let active = true;
-    if (aslabUid) {
-      void getAslabClasses()
-        .then((data) => {
-          if (active) setClassLabels(data);
-        })
-        .catch(() => undefined);
-    }
     return () => {
-      active = false;
       clearInterval(timer);
     };
-  }, [aslabUid]));
+  }, []));
 
   const courseNameById = useMemo(
     () => new Map(courseCatalog.data.map((course) => [course.id, course.name])),
     [courseCatalog.data],
   );
   const classNameById = useMemo(
-    () => new Map(classLabels.map((item) => [item.id, item.className])),
-    [classLabels],
+    () => new Map(classesResult.data.map((item) => [item.id, item.className])),
+    [classesResult.data],
   );
   const labNameById = useMemo(
     () => new Map(dashboard.laboratories.map((lab) => [lab.id, lab.name])),
@@ -96,7 +90,12 @@ export default function AslabSchedulesScreen() {
       .filter((schedule) => visibleLabIds.has(schedule.laboratoryId ?? '')
         && (!selectedCourseId || schedule.courseId === selectedCourseId)
         && (selectedDay === null || schedule.dayOfWeek === selectedDay))
-      .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime)),
+      .sort((a, b) => compareByRecentFirst(
+        'schedules',
+        a,
+        b,
+        (left, right) => left.dayOfWeek - right.dayOfWeek || left.startTime.localeCompare(right.startTime),
+      )),
     [dashboard.schedules, selectedCourseId, selectedDay, visibleLabIds],
   );
 
@@ -108,7 +107,12 @@ export default function AslabSchedulesScreen() {
       byDay.set(schedule.dayOfWeek, list);
     }
     return [...byDay.entries()]
-      .sort(([a], [b]) => a - b)
+      .sort(([, aSchedules], [, bSchedules]) => compareByRecentFirst(
+        'schedules',
+        aSchedules[0],
+        bSchedules[0],
+        (left, right) => left.dayOfWeek - right.dayOfWeek,
+      ))
       .map(([day, schedules]) => ({ day, schedules }));
   }, [visibleSchedules]);
 
@@ -121,14 +125,24 @@ export default function AslabSchedulesScreen() {
   const activeSessions = useMemo(
     () => visibleSessions
       .filter((session) => session.status === 'dibuka')
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      )),
     [visibleSessions],
   );
 
   const upcomingSessions = useMemo(
     () => visibleSessions
       .filter((session) => session.status === 'terjadwal' && Date.parse(session.startsAt) >= now)
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt)),
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      )),
     [now, visibleSessions],
   );
 
@@ -322,9 +336,21 @@ export default function AslabSchedulesScreen() {
                       ? labNameById.get(schedule.laboratoryId)
                       : undefined;
                     return (
-                      <View
+                      <Pressable
                         key={schedule.id}
-                        style={[styles.scheduleRow, index > 0 && styles.rowBorder]}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Detail jadwal ${courseLabel}`}
+                        onPress={() =>
+                          router.push({
+                            pathname: '/schedule/schedule/[id]',
+                            params: { id: schedule.id },
+                          })
+                        }
+                        style={({ pressed }) => [
+                          styles.scheduleRow,
+                          index > 0 && styles.rowBorder,
+                          pressed && styles.rowPressed,
+                        ]}
                       >
                         <View style={styles.timePill}>
                           <Text style={styles.timeStart}>{schedule.startTime}</Text>
@@ -341,7 +367,8 @@ export default function AslabSchedulesScreen() {
                             ].filter(Boolean).join(' · ') || 'Detail kelas belum tersedia'}
                           </Text>
                         </View>
-                      </View>
+                        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
+                      </Pressable>
                     );
                   })}
                 </View>
@@ -369,6 +396,9 @@ export default function AslabSchedulesScreen() {
                     live
                     bordered={index > 0}
                     labName={session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined}
+                    onPress={() =>
+                      router.push({ pathname: '/schedule/[id]', params: { id: session.id } })
+                    }
                   />
                 ))
               )}
@@ -392,6 +422,14 @@ export default function AslabSchedulesScreen() {
                     session={session}
                     bordered={index > 0}
                     labName={session.laboratoryId ? labNameById.get(session.laboratoryId) : undefined}
+                    onPress={() =>
+                      router.push({ pathname: '/schedule/[id]', params: { id: session.id } })
+                    }
+                    onMoveSchedule={
+                      getEffectiveSessionStatus(session, now) === 'terjadwal'
+                        ? () => router.push(manageHref('/assistant/manage/session-form', session.id))
+                        : undefined
+                    }
                   />
                 ))
               )}
@@ -494,14 +532,27 @@ function SessionRow({
   live,
   bordered,
   labName,
+  onPress,
+  onMoveSchedule,
 }: {
   session: SessionDoc;
   live?: boolean;
   bordered?: boolean;
   labName?: string;
+  onPress?: () => void;
+  onMoveSchedule?: () => void;
 }) {
   return (
-    <View style={[styles.scheduleRow, bordered && styles.rowBorder]}>
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Detail sesi ${session.practicumName}`}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.scheduleRow,
+        bordered && styles.rowBorder,
+        pressed && styles.rowPressed,
+      ]}
+    >
       <View style={styles.iconTile}>
         <Ionicons
           name={live ? 'book-outline' : 'calendar-outline'}
@@ -521,8 +572,21 @@ function SessionRow({
         <View style={styles.liveBadge}>
           <Text style={styles.liveBadgeText}>Dibuka</Text>
         </View>
+      ) : onMoveSchedule ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Pindah sesi ${session.practicumName}`}
+          onPress={onMoveSchedule}
+          style={({ pressed }) => [styles.moveButton, pressed && styles.moveButtonPressed]}
+        >
+          <Ionicons name="calendar-outline" size={14} color={colors.primaryDark} />
+          <Text style={styles.moveButtonText}>Pindah Sesi</Text>
+        </Pressable>
       ) : null}
-    </View>
+      {!onMoveSchedule ? (
+        <Ionicons name="chevron-forward" size={16} color={colors.inkMuted} />
+      ) : null}
+    </Pressable>
   );
 }
 
@@ -789,6 +853,25 @@ const styles = StyleSheet.create({
     backgroundColor: colors.successBg,
   },
   liveBadgeText: { color: colors.success, fontFamily: fonts.bold, fontSize: 11 },
+  moveButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.primarySofter,
+    borderWidth: 1,
+    borderColor: '#F3C7DA',
+  },
+  moveButtonPressed: {
+    backgroundColor: '#FBE5EE',
+  },
+  moveButtonText: {
+    color: colors.primaryDark,
+    fontFamily: fonts.bold,
+    fontSize: 11.5,
+  },
   emptyInlineWrap: { paddingHorizontal: spacing.lg, paddingVertical: spacing.lg },
   emptyCard: {
     alignItems: 'center',

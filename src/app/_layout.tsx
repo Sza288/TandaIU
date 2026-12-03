@@ -23,6 +23,12 @@ function NotificationNavigation(): null {
   return null;
 }
 
+const TAB_SCREEN_OPTIONS = {
+  headerShown: false,
+  animation: 'fade' as const,
+  animationDuration: 150,
+};
+
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
     NunitoSans_400Regular,
@@ -55,15 +61,17 @@ export default function RootLayout() {
           >
             <Stack.Screen name="index" options={{ headerShown: false }} />
             <Stack.Screen name="home" options={{ headerShown: false }} />
-            <Stack.Screen name="profile" options={{ title: 'Profil', headerShown: false }} />
-            <Stack.Screen name="assistant" options={{ title: 'Asisten', headerShown: false }} />
-            <Stack.Screen name="aslab" options={{ title: 'Aslab', headerShown: false }} />
-            <Stack.Screen name="praktikan" options={{ title: 'Praktikan', headerShown: false }} />
-            <Stack.Screen name="maps" options={{ title: 'Maps Laboratorium', headerShown: false }} />
-            <Stack.Screen name="schedule" options={{ title: 'Jadwal', headerShown: false }} />
+            <Stack.Screen name="profile" options={{ ...TAB_SCREEN_OPTIONS, title: 'Profil' }} />
+            <Stack.Screen name="assistant" options={{ ...TAB_SCREEN_OPTIONS, title: 'Asisten' }} />
+            <Stack.Screen name="aslab" options={{ ...TAB_SCREEN_OPTIONS, title: 'Aslab' }} />
+            <Stack.Screen name="aslab/schedules" options={{ ...TAB_SCREEN_OPTIONS, title: 'Jadwal' }} />
+            <Stack.Screen name="aslab/history" options={{ ...TAB_SCREEN_OPTIONS, title: 'Riwayat' }} />
+            <Stack.Screen name="praktikan" options={{ ...TAB_SCREEN_OPTIONS, title: 'Praktikan' }} />
+            <Stack.Screen name="maps" options={{ headerShown: false }} />
+            <Stack.Screen name="schedule" options={{ ...TAB_SCREEN_OPTIONS, title: 'Jadwal' }} />
             <Stack.Screen
               name="schedule/schedules"
-              options={{ title: 'Jadwal Mingguan', headerShown: false }}
+              options={{ ...TAB_SCREEN_OPTIONS, title: 'Jadwal Mingguan' }}
             />
             <Stack.Screen
               name="schedule/schedule/[id]"
@@ -72,11 +80,11 @@ export default function RootLayout() {
             <Stack.Screen name="schedule/[id]" options={{ title: 'Detail Sesi' }} />
             <Stack.Screen
               name="praktikan/attendance"
-              options={{ headerShown: false }}
+              options={TAB_SCREEN_OPTIONS}
             />
             <Stack.Screen
               name="assistant/riwayat"
-              options={{ title: 'Riwayat Presensi', headerShown: false }}
+              options={{ ...TAB_SCREEN_OPTIONS, title: 'Riwayat Presensi' }}
             />
             <Stack.Screen
               name="assistant/rekap"
@@ -90,7 +98,10 @@ export default function RootLayout() {
               name="assistant/rekap/kelas/[classId]"
               options={{ title: 'Rekap Kelas', headerShown: false }}
             />
-            <Stack.Screen name="praktikan/riwayat" options={{ title: 'Riwayat Presensi' }} />
+            <Stack.Screen
+              name="praktikan/riwayat"
+              options={{ ...TAB_SCREEN_OPTIONS, title: 'Riwayat Presensi' }}
+            />
             <Stack.Screen
               name="praktikan/qr-scan"
               options={{ title: 'Scan QR Asprak', headerShown: false }}

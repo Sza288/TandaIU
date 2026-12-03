@@ -25,20 +25,20 @@
 | Asprak                          | Asisten praktikum. Mengelola kelas, jadwal, sesi, presensi, dan izin yang ditugaskan.                      |
 | Praktikan                       | Mahasiswa peserta praktikum.                                                                               |
 | Sesi                            | Pelaksanaan satu jadwal; status `terjadwal` → `dibuka` → `ditutup`.                                        |
-| Enrollment                      | Keikutsertaan mahasiswa pada kelas/jadwal praktikum.                                                       |
-| Membership (distribusi)         | Keanggotaan mahasiswa/Asprak pada laboratorium. Terpisah dari enrollment.                                  |
+| Enrollment                      | Keikutsertaan mahasiswa pada kelas praktikum (`enrollments/{classId}_{uid}`).                              |
+| Penugasan Asprak                | Penugasan Asprak per kelas (`asprakAssignments/{classId}_{uid}`, maksimal 2 Asprak aktif per kelas).       |
 | Fine / tagihan / bill / invoice | Entitas denda yang sama: dokumen `fines/{sessionId}_{uid}`.                                                |
 | Payment                         | Transaksi gateway (Midtrans), dokumen `payments/{paymentId}`, terpisah dari fine.                          |
 
 ### Tim lintas sprint
 
-| Nama                  | NIM            | Sprint 1                 | Sprint 2              | Sprint 3                                 | Sprint 4                                     |
-| --------------------- | -------------- | ------------------------ | --------------------- | ---------------------------------------- | -------------------------------------------- |
-| Olivia Oktaviani      | 24060124120050 | Fondasi, state, navigasi | Presensi realtime     | Project Manager                          | Sesi Asprak, izin, tagihan, Midtrans         |
-| Husni Ulyaa Khanifah  | 24060124120021 | Daftar/detail sesi       | Auth & role           | Presensi lokasi, validasi backend, rekap | Project Manager                              |
-| Nabila Kayla Rafa     | 24060124120022 | Buka/tutup, rekap        | Project Manager       | Maps & info aktivitas                    | Aslab, laboratorium, enrollment, dashboard   |
-| Nadia Azura Nurhaniya | 24060124120019 | Presensi, riwayat        | CRUD & Security Rules | Push notification                        | Presensi, keterlambatan, tagihan, notifikasi |
-| Khanza Qaila          | 24060124120011 | Project Manager          | Izin & AI-sentimen    | Laboratorium & relasi sesi               | Distribusi anggota, history keuangan         |
+| Nama                  | NIM            | Sprint 1                 | Sprint 2              | Sprint 3                                 | Sprint 4                                              |
+| --------------------- | -------------- | ------------------------ | --------------------- | ---------------------------------------- | ----------------------------------------------------- |
+| Olivia Oktaviani      | 24060124120050 | Fondasi, state, navigasi | Presensi realtime     | Project Manager                          | Sesi Asprak, izin, tagihan, Midtrans                  |
+| Husni Ulyaa Khanifah  | 24060124120021 | Daftar/detail sesi       | Auth & role           | Presensi lokasi, validasi backend, rekap | Project Manager                                       |
+| Nabila Kayla Rafa     | 24060124120022 | Buka/tutup, rekap        | Project Manager       | Maps & info aktivitas                    | Aslab, laboratorium, dashboard                        |
+| Nadia Azura Nurhaniya | 24060124120019 | Presensi, riwayat        | CRUD & Security Rules | Push notification                        | Presensi, keterlambatan, tagihan, notifikasi          |
+| Khanza Qaila          | 24060124120011 | Project Manager          | Izin & AI-sentimen    | Laboratorium & relasi sesi               | Enrollment/Asprak/transfer per kelas, history keuangan |
 
 _Catatan administrasi:_ NIM Nabila pada naskah Sprint 1 tertulis 13 digit (`2406012412002`), dikoreksi menjadi `24060124120022`. Perlu konfirmasi dengan yang bersangkutan.
 
@@ -688,7 +688,7 @@ Migrasi data pengguna tidak dilakukan lewat dokumen ini, melainkan script/admin 
 | Auth dan role       | Nabila                                         | Sebagian  | `asisten`/`assistant` masih dipakai; belum ada `aslab`/Asprak. `assistantSemesterParity` masih claim Asisten.                                                                                           |
 | Laboratorium        | Nabila                                         | Sebagian  | CRUD, lokasi/radius, lantai, aktif/nonaktif ada di `laboratoryService.ts`, `LaboratoryFormScreen.tsx`, rules `laboratories`. Belum ada scope Aslab, bulk import, grace period, assignment.              |
 | Kelas, jadwal, sesi | Olivia (daftar, buka/tutup)                    | Sebagian  | CRUD, Firestore, realtime ada. Sesi punya `assistantUid`, laboratorium, jadwal, status. Belum ada assignment Aslab/Asprak eksplisit.                                                                    |
-| Enrollment          | Nabila                                         | Sebagian  | `enrollmentService.ts` dan `enrollments` mendukung pendaftaran praktikan ke kelas. Distribusi laboratorium/bulk transfer belum ada.                                                                     |
+| Enrollment          | Nabila                                         | Sebagian  | `praktikanEnrollments` menyimpan pendaftaran praktikan per semester (status `pending`/`accepted`/`rejected`), disetujui Aslab; `studentDirectory` diisi saat disetujui. `enrollments` dan distribusi kelas menempatkan praktikan yang sudah disetujui. |
 | Presensi            | Nadia                                          | Sebagian  | Callable functions memvalidasi identitas, status, enrollment, lokasi, QR, presensi ganda. Belum ada keterlambatan/denda/izin disetujui dalam tagihan.                                                   |
 | Izin                | Olivia                                         | Sebagian  | Izin, satu izin per sesi, review Asprak/Asisten ada. Belum ada relasi keputusan izin ke denda.                                                                                                          |
 | Push notification   | Nadia                                          | Sebagian  | Android permission, `deviceTokens`, refresh, hapus saat logout, tiga trigger backend, navigasi, unit test. iOS/web di luar implementasi Android. Kegagalan dan pengujian production perlu diverifikasi. |
@@ -701,12 +701,12 @@ Sprint 4 memakai **satu keluarga font sans-serif: Nunito Sans** untuk semua elem
 
 ## 5. Pembagian tugas
 
-| PIC                   | NIM            | Cakupan                                                                                                                                                                | Kebutuhan               |
-| --------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| Nabila Kayla Rafa     | 24060124120022 | Role Aslab; data laboratorium (tambah, edit, nonaktif, upload CSV/Excel, lokasi, radius, toleransi telat); dashboard overview realtime; enrollment mahasiswa ke jadwal | S4-SRS-01–08A           |
-| Khanza Qaila          | 24060124120011 | Distribusi anggota (tambah satuan, upload massal praktikan dan Asprak, pindah lab); dashboard riwayat aktivitas dan laporan keuangan denda                             | S4-SRS-09–14            |
-| Nadia Azura Nurhaniya | 24060124120019 | Pemantauan presensi realtime; hitung telat otomatis; pembuatan tagihan denda Rupiah; push notification (jadwal, sesi, izin, tagihan, status pembayaran)                | S4-SRS-17–19, 25–26     |
-| Olivia Oktaviani      | 24060124120050 | Daftar jadwal dan buka-tutup sesi Asprak; pembatalan denda saat izin disetujui; halaman tagihan praktikan; pembayaran Midtrans Sandbox di backend                      | S4-SRS-15–16, 20–24, 27 |
+| PIC                   | NIM            | Cakupan                                                                                                                                                                                             | Kebutuhan               |
+| --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Nabila Kayla Rafa     | 24060124120022 | Role Aslab; data laboratorium (tambah, edit, nonaktif, upload CSV/Excel, lokasi, radius, toleransi telat); dashboard overview realtime; reader roster sesi                                          | S4-SRS-01–08A           |
+| Khanza Qaila          | 24060124120011 | Enrollment & penugasan anggota per kelas (single/multiple insert, bulk CSV praktikan per kelas, bulk CSV global Asprak maks. 2/kelas, transfer antar-kelas); dashboard riwayat & laporan keuangan | S4-SRS-09–14            |
+| Nadia Azura Nurhaniya | 24060124120019 | Pemantauan presensi realtime; hitung telat otomatis; pembuatan tagihan denda Rupiah; push notification (jadwal, sesi, izin, tagihan, status pembayaran)                                             | S4-SRS-17–19, 25–26     |
+| Olivia Oktaviani      | 24060124120050 | Daftar jadwal dan buka-tutup sesi Asprak; pembatalan denda saat izin disetujui; halaman tagihan praktikan; pembayaran Midtrans Sandbox di backend                                                   | S4-SRS-15–16, 20–24, 27 |
 
 ### Beban (skala 1/2/3/5/8)
 
@@ -785,37 +785,43 @@ Setiap FR punya satu PIC utama dan boleh berkembang memakai shared contract tanp
 - **Dependency:** kontrak role/scope dibekukan di awal sprint; interface baca mahasiswa Khanza; kontrak class/schedule/session dibaca tanpa menunggu Nadia.
 - **UI:** S4-UI-07A | **AT:** S4-AT-09A (izin role), 09B (create & relasi jadwal), 09C (duplikasi), 09D (roster Nadia & independensi dari transfer lab), 09E (legacy)
 
-### 6.2 Khanza - Distribusi Anggota dan Dashboard History
+### 6.2 Khanza - Enrollment Kelas, Penugasan Asprak, Transfer Kelas, dan Dashboard History
 
-#### S4-SRS-09 - Single insert praktikan
+> **Koreksi cakupan (revisi per kelas):** Seluruh pengelolaan anggota (praktikan maupun Asprak) menggunakan **scope per kelas (`classes/{classId}`)** seperti enrollment, **bukan** distribusi ke laboratorium (`laboratoryMembers` ditiadakan).
 
-- **Deskripsi:** Tambah satu praktikan sebagai anggota laboratorium. Hanya membership, **bukan** enrollment jadwal.
-- **Penerimaan:** UID/studentCode unik; validasi identitas; membership ganda pada laboratorium sama ditolak; tidak membuat/mengubah enrollment.
-- **Dependency:** interface baca identitas mahasiswa (dikonsumsi Nabila); tanpa dependency pada modul enrollment.
+#### S4-SRS-09 - Single dan multiple insert praktikan per kelas
+
+- **Aktor:** Aslab.
+- **Deskripsi:** Daftarkan satu (single insert) atau beberapa (multiple insert) praktikan sekaligus ke dalam kelas praktikum terpilih (`enrollments/{classId}_{praktikanId}`).
+- **Penerimaan:** Identitas dan semester praktikan cocok dengan `studentDirectory` serta semester kelas; ID dokumen `{classId}_{praktikanId}` mencegah pendaftaran ganda pada kelas yang sama; pengeluaran praktikan dari kelas tidak menghapus riwayat presensi sesi selesai.
 - **UI:** S4-UI-08 | **AT:** S4-AT-10
 
-#### S4-SRS-10 - Bulk insert praktikan
+#### S4-SRS-10 - Bulk insert praktikan per kelas (CSV/Excel)
 
-- **Deskripsi:** Template `studentCode,name,email,semester,laboratoryId` (tanpa `classId`/enrollment).
-- **Penerimaan:** Download template, review scrollable, status per baris, edit/isi kosong, terima/tolak individu, duplikat/invalid diberitahukan, konfirmasi sebelum simpan; hanya mengubah membership laboratorium.
+- **Aktor:** Aslab.
+- **Deskripsi:** Unggah CSV/Excel untuk satu kelas terpilih dengan format sesuai dokumen Firestore `enrollments` (`studentCode,praktikanName`, opsional `praktikanId`; `classId`, `courseId`, dan `semester` otomatis mengikuti kelas terpilih, atau divalidasi cocok bila disertakan pada kolom CSV).
+- **Penerimaan:** Unduh template CSV/Excel, review scrollable, status per baris, edit inline, terima/tolak per baris, deteksi duplikat NIM dan peserta yang sudah terdaftar di kelas tersebut, konfirmasi sebelum simpan ke `enrollments/{classId}_{praktikanId}`.
 - **UI:** S4-UI-09 | **AT:** S4-AT-11
 
-#### S4-SRS-11 - Single insert Asprak
+#### S4-SRS-11 - Single dan multiple insert Asprak per kelas (maksimal 2 per kelas)
 
-- **Deskripsi:** Tugaskan satu akun Asprak ke satu/lebih laboratorium/kelas valid.
-- **Penerimaan:** Akun role lama diverifikasi/migrasi dinyatakan; scope assignment tersimpan; tidak ada distribusi praktikan dari Asprak.
+- **Aktor:** Aslab.
+- **Deskripsi:** Tugaskan satu atau hingga dua akun Asprak ke kelas praktikum terpilih (`asprakAssignments/{classId}_{uid}`). Setiap kelas dibatasi **maksimal 2 Asprak aktif**.
+- **Penerimaan:** Transaksi menolak penambahan apabila jumlah Asprak aktif pada kelas tersebut sudah mencapai 2; Asprak tidak dapat mengubah enrollment atau penugasan.
 - **UI:** S4-UI-10 | **AT:** S4-AT-12
 
-#### S4-SRS-12 - Bulk insert Asprak
+#### S4-SRS-12 - Bulk insert Asprak global lintas seluruh kelas
 
-- **Deskripsi:** Template `email,name,semesterParity,laboratoryId,classId`.
-- **Penerimaan:** Seperti bulk lain: template, review, status per baris, edit/isi, terima/tolak, duplikat/invalid, konfirmasi.
+- **Aktor:** Aslab.
+- **Deskripsi:** Unggah CSV/Excel secara **global ke seluruh kelas sekaligus** dengan format `email,name,classId` (opsional `uid`).
+- **Penerimaan:** Unduh template CSV/Excel, review per baris, edit inline, terima/tolak individu, deteksi duplikat pasangan `(asprak, classId)`, validasi `asprakDirectory` & `classes`, serta **validasi kumulatif maksimal 2 Asprak aktif per kelas** (menggabungkan penugasan aktif di Firestore + baris CSV yang diterima).
 - **UI:** S4-UI-11 | **AT:** S4-AT-13
 
-#### S4-SRS-13 - Transfer praktikan dan Asprak
+#### S4-SRS-13 - Transfer praktikan dan Asprak antar-kelas
 
-- **Deskripsi:** Pindahkan satu/banyak anggota dari laboratorium asal ke tujuan; riwayat assignment dipisah dari riwayat enrollment jadwal dan sesi.
-- **Penerimaan:** Konfirmasi dan actor; role validation sesuai; jadwal, sesi, enrollment, riwayat sesi lama tidak ditulis ulang; tidak otomatis mendaftarkan/menghapus mahasiswa dari jadwal.
+- **Aktor:** Aslab.
+- **Deskripsi:** Pindahkan satu atau beberapa praktikan maupun Asprak dari kelas asal (`fromClassId`) ke kelas tujuan (`toClassId`) pada mata kuliah yang sama.
+- **Penerimaan:** Berjalan dalam transaksi Firestore atomik; untuk Asprak tetap memvalidasi kuota kelas tujuan maksimal 2 Asprak aktif; jadwal, sesi, dan riwayat presensi lama tidak ditulis ulang.
 - **UI:** S4-UI-12 | **AT:** S4-AT-14
 
 #### S4-SRS-14 - Dashboard history dan riwayat keuangan
@@ -971,8 +977,8 @@ Olivia memegang jadwal/sesi Asprak, efek keputusan izin pada tagihan, dan seluru
 8. Setiap keterlambatan menghasilkan paling banyak satu tagihan `fines/{sessionId}_{uid}` (sama dengan ID attendance pemicu). Transaksi backend memeriksa keberadaan tagihan sebelum membuat.
 9. Pembayaran tidak mengubah status attendance; status tagihan dan transaksi dipisahkan.
 10. Payment dan Fine punya state terpisah. Hanya backend menetapkan state transaksi dari verifikasi Midtrans/webhook; client tidak dapat mengubah status tagihan/transaksi.
-11. Distribusi laboratorium = keanggotaan praktikan/Asprak di laboratorium; enrollment = keikutsertaan mahasiswa pada jadwal. Alur, kontrak, otorisasi terpisah.
-12. Transfer anggota tidak menulis ulang jadwal/sesi/enrollment atau riwayat. Enrollment berubah hanya lewat aksi eksplisit modul Aslab dengan validasi jadwal.
+11. Seluruh pendaftaran praktikan (`enrollments/{classId}_{uid}`) dan penugasan Asprak (`asprakAssignments/{classId}_{uid}`) berskala **per kelas (`classId`)**; tidak ada distribusi keanggotaan per laboratorium (`laboratoryMembers` dihapus). Satu kelas memiliki **maksimal 2 Asprak aktif**.
+12. Transfer anggota (praktikan maupun Asprak) dilakukan secara atomik antar-kelas pada mata kuliah yang sama tanpa menulis ulang jadwal, sesi, atau riwayat presensi lama; untuk Asprak, kelas tujuan tetap divalidasi tidak melebihi maksimal 2 Asprak aktif.
 13. Realtime UI memakai listener Firestore pada dokumen/scope yang sudah diverifikasi.
 14. **`FineStatus`** (keadaan tagihan): `unpaid` = belum ada pembayaran aktif; `pending` = ada transaksi aktif menunggu hasil/tindakan; `paid` = backend memverifikasi sukses; `failed` = percobaan terakhir terminal gagal/kedaluwarsa/dibatalkan dan tagihan masih bisa dibayar ulang; `cancelled` = tidak lagi dapat ditagih.
 15. **`PaymentStatus`** (keadaan satu transaksi): `pending` = menunggu gateway/tindakan pengguna; `success` = sukses terverifikasi backend; `failed` = gateway/backend memverifikasi gagal; `expired` = kedaluwarsa; `cancelled` = dibatalkan dan terverifikasi.
@@ -996,10 +1002,11 @@ Kolom “Penulis” = modul yang boleh menulis; modul lain hanya membaca.
 | `users/{uid}`                                | role, name, email, studentCode, active                                                                                                                                                                       | Nabila (role), auth existing                                           | Autentikasi/profile                                                                                       |
 | `laboratories/{laboratoryId}`                | name, lantai, latitude, longitude, radius, gracePeriodMinutes, courseIds: string\[\], isActive, createdAt, updatedAt                                                                                         | Nabila                                                                 | `radius` meter; `gracePeriodMinutes` menit; status pakai `isActive`; satu lab banyak mata kuliah          |
 | `laboratoryAssignments/{laboratoryId}_{uid}` | uid, role `aslab`, laboratoryId, grantedAt, revokedAt                                                                                                                                                        | Nabila                                                                 | Satu-satunya sumber scope Aslab; tidak diduplikasi sebagai `scopeIds` pada laboratory                     |
-| `asprakAssignments/{laboratoryId}_{uid}`     | uid, laboratoryId, classIds, scheduleIds, active                                                                                                                                                             | Khanza                                                                 | Penugasan kerja Asprak; menentukan kelas/jadwal yang boleh dikelola, bukan keanggotaan                    |
-| `laboratoryMembers/{laboratoryId}_{uid}`     | uid, role `praktikan`/`asprak`, laboratoryId, active, timestamps                                                                                                                                             | Khanza                                                                 | Keanggotaan saja; tidak memberi hak kelola dan bukan sumber enrollment                                    |
-| `studentDirectory/{uid}`                     | name, studentCode, semester, semesterParity                                                                                                                                                                  | Khanza                                                                 | Sumber identitas praktikan                                                                                |
-| `enrollments/{classId}_{uid}`                | praktikanId, classId, courseId, scheduleIds, semester, semesterParity, active, createdAt, updatedAt                                                                                                          | Nabila                                                                 | `praktikanId` = UID; `scheduleIds` dibatasi schedule kelas sama; ID deterministik + transaksi cegah ganda |
+| `asprakAssignments/{classId}_{uid}`          | uid, classId, classIds (`[classId]`), scheduleIds, active, createdAt, updatedAt                                                                                                                               | Khanza                                                                 | Penugasan kerja Asprak per kelas (maksimal 2 Asprak aktif per kelas); dipakai oleh `syncAsprakAccess`     |
+| `asprakDirectory/{uid}`                      | uid, name, email, semesterParity?, active, updatedAt                                                                                                                                                          | Admin/script migrasi                                                   | Sumber identitas Asprak untuk pemilihan per kelas dan bulk CSV global                                     |
+| `praktikanEnrollments/{uid}`                 | uid, name, email, studentCode, semester, semesterParity, status (`pending`/`accepted`/`rejected`), createdAt, updatedAt, decidedAt, decidedBy, rejectionReason                                                  | Praktikan (buat/resubmit), Aslab (keputusan)                          | Pendaftaran praktikan per semester; hanya `accepted` yang masuk `studentDirectory`                        |
+| `studentDirectory/{uid}`                     | name, studentCode, semester, semesterParity                                                                                                                                                                   | Admin/seed, Aslab (saat menyetujui pendaftaran)                        | Sumber identitas praktikan; dibuat dari pendaftaran yang disetujui                                        |
+| `enrollments/{classId}_{uid}`                | praktikanId, praktikanName, studentCode, classId, courseId, semester, createdAt                                                                                                                               | Khanza, Nabila                                                         | Penempatan praktikan per kelas (distribusi); ID deterministik `{classId}_{uid}` mencegah pendaftaran ganda |
 | `classes/{classId}`                          | courseId, className, semester, semesterParity, assistantUid                                                                                                                                                  | existing                                                               | Kelas lama tetap                                                                                          |
 | `schedules/{scheduleId}`                     | classId, courseId, dayOfWeek, startTime, endTime, laboratoryId                                                                                                                                               | existing                                                               | `laboratoryId` = lokasi jadwal                                                                            |
 | `sessions/{sessionId}`                       | classId, scheduleId?, laboratoryId, assistantUid, startsAt, endsAt, status                                                                                                                                   | Olivia (status via buka/tutup), existing (CRUD)                        | Sesi baru wajib `scheduleId`                                                                              |
@@ -1009,19 +1016,16 @@ Kolom “Penulis” = modul yang boleh menulis; modul lain hanya membaca.
 | `payments/{paymentId}`                       | fineId, uid, sessionId, gateway `midtrans`, gatewayOrderId, status: PaymentStatus, amount: integer, currency: `IDR`, createdAt, updatedAt                                                                    | Olivia                                                                 | `paymentId` = ID dokumen terpisah                                                                         |
 | `deviceTokens/{installationId}`              | uid, token, platform, updatedAt                                                                                                                                                                              | Nadia                                                                  | Perangkat push                                                                                            |
 
-Prinsip: `laboratoryAssignments` = scope Aslab; `asprakAssignments` = penugasan Asprak; `laboratoryMembers` = keanggotaan. Membership tidak memberi izin kelola jadwal; assignment tidak membuat enrollment; otorisasi tidak boleh disimpulkan dari koleksi lain.
+Prinsip: `laboratoryAssignments` = scope laboratorium Aslab; `asprakAssignments/{classId}_{uid}` = penugasan kerja Asprak per kelas (maksimal 2 Asprak aktif per kelas); `enrollments/{classId}_{uid}` = keikutsertaan praktikan per kelas. Tidak ada koleksi keanggotaan laboratorium (`laboratoryMembers`).
 
 Satuan: latitude/longitude derajat; radius, `distanceMeters`, `accuracyMeters` meter; `gracePeriodMinutes` menit; `amount` integer Rupiah.
 
 ### Kontrak baca antarmodul (praktikan dan enrollment)
 
-- **Khanza - `PraktikanDirectoryReader.listEligiblePraktikans({ laboratoryId?, courseId?, semesterParity? })`** → `{ uid, name, studentCode, semester, semesterParity }[]`. Baca-saja; tidak membuat membership/enrollment. Nabila memakai lewat interface atau mock. Filter `laboratoryId` hanya konteks keanggotaan.
-- **Nabila - `EnrollmentService`:** `addStudentToSchedule({ praktikanUid, scheduleId })`, `removeStudentFromSchedule({ praktikanUid, scheduleId })`, `subscribeToScheduleRoster({ sessionId, scheduleId?, classId }, onData, onError)` (`scheduleId` opsional hanya untuk legacy). Roster: `{ praktikanId, praktikanName, studentCode, classId, scheduleId? }`. Semua mutasi hanya untuk actor Aslab terotorisasi.
-- `praktikanUid` (input) = UID; disimpan sebagai `praktikanId` berisi UID sama.
-- `enrollments/{classId}_{uid}` tetap kompatibel dengan pemeriksaan enrollment presensi. Tambah/hapus jadwal via transaction, pastikan schedule milik class, cegah duplikasi UID per schedule.
-- Roster legacy mengikuti Aturan Bisnis 20; ambigu → manual.
-- Distribusi dan enrollment tidak saling menulis. `laboratoryMembers` bukan sumber roster; `enrollments` bukan sumber keanggotaan.
-- **Nadia hanya mengonsumsi `subscribeToScheduleRoster`**; modul presensi tidak membaca/mengubah keanggotaan laboratorium.
+- **Khanza - `PraktikanDirectoryReader.listEligiblePraktikans({ classId?, courseId?, semester?, semesterParity? })`** → `{ uid, name, studentCode, semester, semesterParity }[]`. Baca-saja; memfilter kandidat berdasarkan semester kelas dan menyembunyikan yang sudah terdaftar aktif pada `classId`.
+- **Khanza - `distributionService` (`src/services/distributionService.ts`, UI: Distribusi Anggota):** `enrollPraktikanToClass`, `enrollMultiplePraktikansToClass`, `removePraktikanFromClass`, `transferPraktikanBetweenClasses`, `assignAsprakToClass` (maksimal 2 Asprak aktif per kelas), `removeAsprakFromClass`, dan `transferAsprakBetweenClasses`.
+- **Nabila - `EnrollmentReader`:** `subscribeToScheduleRoster({ sessionId, scheduleId?, classId }, onData, onError)` membaca peserta dari `enrollments/{classId}_{uid}` untuk kebutuhan monitoring presensi Nadia.
+- **Nadia hanya mengonsumsi `subscribeToScheduleRoster`** pada modul presensi.
 
 ### Kontrak tagihan Nadia ↔ Olivia
 
@@ -1112,11 +1116,11 @@ Trigger/handler navigasi milik Nadia, layar tagihan/riwayat milik Olivia, sehing
 | S4-UI-06  | Grace period setting                                  | Nabila |
 | S4-UI-07  | Dashboard overview Aslab                              | Nabila |
 | S4-UI-07A | Setup enrollment Aslab                                | Nabila |
-| S4-UI-08  | Form single praktikan                                 | Khanza |
-| S4-UI-09  | Wizard bulk praktikan                                 | Khanza |
-| S4-UI-10  | Form single Asprak                                    | Khanza |
-| S4-UI-11  | Wizard bulk Asprak                                    | Khanza |
-| S4-UI-12  | Transfer praktikan/Asprak                             | Khanza |
+| S4-UI-08  | Tambah single/multiple praktikan per kelas            | Khanza |
+| S4-UI-09  | Wizard bulk CSV/Excel praktikan per kelas             | Khanza |
+| S4-UI-10  | Tambah single/multiple Asprak per kelas (maks. 2)     | Khanza |
+| S4-UI-11  | Wizard bulk CSV/Excel Asprak global semua kelas       | Khanza |
+| S4-UI-12  | Transfer praktikan/Asprak antar-kelas                 | Khanza |
 | S4-UI-13  | Dashboard history/filter/financial                    | Khanza |
 | S4-UI-14  | Daftar kelas/jadwal/sesi Asprak                       | Olivia |
 | S4-UI-15  | Kontrol buka/tutup sesi                               | Olivia |
@@ -1139,7 +1143,7 @@ Path bertanda _direncanakan_ belum ada; verifikasi struktur repo sebelum membuat
 | PIC    | Area                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Nabila | `src/features/crud/LaboratoryFormScreen.tsx`, `src/services/laboratoryService.ts`, `src/hooks/useLaboratories.ts`, `src/features/assistant/AssistantHomeScreen.tsx`, `src/app/assistant.tsx`, `src/app/assistant/manage/enrollments.tsx`, `src/features/enrollment/EnrollmentManagementScreen.tsx`, `src/services/enrollmentService.ts`, `src/hooks/useEnrollments.ts` (enrollment = UI, logic, validasi, permission, test)                                                                                                                                                                                                                                                                                                                          |
-| Khanza | `src/data/praktikans.ts`, `src/features/assistant/AssistantHistoryScreen.tsx`; _direncanakan:_ `src/features/laboratoryDistribution/`, `src/services/laboratoryMembershipService.ts`, `src/hooks/useLaboratoryMembers.ts`, `src/app/assistant/manage/laboratory-members.tsx`. Tidak memiliki file/logic enrollment                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Khanza | `src/features/distribution/` (`AslabDistributionScreen.tsx`, impor CSV/Excel, transfer antar-kelas, history keuangan), `src/services/distributionService.ts`, `src/hooks/useDistribution.ts`, `src/app/aslab/distributions.tsx`, `src/app/aslab/distribution-bulk.tsx`, `src/app/aslab/distribution-transfer.tsx`                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Nadia  | Presensi/rekap: `src/app/assistant/attendance/index.tsx`, `src/app/assistant/attendance/[sessionId].tsx`, `src/features/assistant/AssistantAttendanceSummary.tsx`, `src/features/assistant/ClassRecapScreen.tsx`, `src/features/assistant/RekapScreen.tsx`, `src/services/attendanceService.ts`, `src/hooks/useAttendanceRecords.ts`; backend callable attendance + keterlambatan + tagihan (_direncanakan:_ `functions/src/fines/`). Notifikasi: `src/features/notification/`, `src/hooks/useNotificationNavigation.ts`, `useNotificationRegistration.ts`, `useNotificationStatus.ts`, `src/services/notificationService.ts`, `functions/src/sessionOpened.ts`, `scheduleChanged.ts`, `permitResult.ts`, trigger baru fine/payment (_direncanakan_) |
 | Olivia | Izin: `src/services/permitService.ts`, `src/features/permit/AssistantPermitsScreen.tsx`. Daftar jadwal/sesi dan buka/tutup: layar/service terkait (verifikasi berkas aktual). Pembayaran (_direncanakan_): `src/features/payment/`, `src/services/paymentService.ts`, `src/hooks/useFines.ts`. Backend (_direncanakan_): `functions/src/payments/` (Midtrans, webhook, `fineTransitions`, `cancelFineForApprovedPermit`)                                                                                                                                                                                                                                                                                                                             |
 
@@ -1153,7 +1157,7 @@ Path bertanda _direncanakan_ belum ada; verifikasi struktur repo sebelum membuat
 - `src/theme/index.ts`: **Nabila** (design token), dengan review UI.
 - Modul `fineTransitions`: **Olivia**. Nadia tidak menulis `fines.status` setelah dokumen dibuat.
 - Enrollment (`EnrollmentManagementScreen.tsx`, `enrollmentService.ts`, `useEnrollments.ts`, `assistant/manage/enrollments.tsx`): **Nabila** satu-satunya; Khanza dan Nadia hanya konsumen interface baca.
-- Distribusi (`laboratoryDistribution/`, `laboratoryMembershipService.ts`, `useLaboratoryMembers.ts`, `laboratory-members.tsx`): **Khanza** satu-satunya; Nabila tidak mengubahnya.
+- Distribusi anggota & penugasan per kelas (`AslabDistributionScreen.tsx`, `BulkImportScreen.tsx`, `TransferScreen.tsx`, `distributionService.ts`, `useDistribution.ts`): **Khanza**; `EnrollmentReader` sesi tetap kompatibel untuk Nadia.
 
 ### Aturan pemisahan buka/tutup sesi dan presensi
 
@@ -1191,10 +1195,10 @@ Pada Sprint 2, buka/tutup sesi dan check-in berada di `attendanceService.ts`. Sp
 | Role/assignment                   | role, assignment                                               | Nabila, Khanza; rules Nabila                 | Firebase Auth/Firestore         | Auth emulators                        |
 | Laboratorium/grace                | laboratories                                                   | Nabila                                       | Firestore                       | laboratory/Rules tests                |
 | Bulk laboratorium                 | import row                                                     | Nabila                                       | Firestore                       | CSV/import unit                       |
-| Bulk praktikan/Asprak             | directory reader + membership/assignment                       | Khanza                                       | Firestore                       | Rules/emulator; tidak buat enrollment |
-| Setup enrollment                  | studentDirectory reader, class, schedule, session, enrollments | Nabila                                       | Firestore                       | emulator + role guard                 |
+| Bulk praktikan/Asprak             | directory reader + enrollments/asprakAssignments (maks 2/kls)  | Khanza                                       | Firestore                       | CSV/Excel unit + Rules/emulator       |
+| Setup enrollment per kelas        | studentDirectory reader, classes, enrollments                  | Khanza, Nabila                               | Firestore                       | emulator + role guard                 |
 | Roster sesi                       | EnrollmentReader (classId+scheduleId)                          | Nadia konsumsi; Nabila pemilik               | Firestore realtime              | mock dulu, emulator kemudian          |
-| Transfer                          | assignment ledger/laboratoryMembers                            | Khanza                                       | Firestore transaction           | emulator; enrollment tidak berubah    |
+| Transfer antar-kelas              | enrollments / asprakAssignments (mata kuliah sama)             | Khanza                                       | Firestore transaction           | unit + emulator                       |
 | Dashboard overview                | sessions/schedules/enrollments                                 | Nabila                                       | Firestore realtime              | emulator/listener                     |
 | Dashboard history                 | sessions/fines/payments                                        | Khanza (baca)                                | Firestore realtime              | mock, emulator/listener               |
 | Daftar sesi, buka/tutup           | sessions, assignment                                           | Olivia                                       | Firestore/Functions             | attendance emulators                  |
@@ -1223,11 +1227,11 @@ Pada Sprint 2, buka/tutup sesi dan check-in berada di `attendanceService.ts`. Sp
 | S4-AT-09C     | UID sama pada schedule sama ditolak transaction; tetap bisa didaftarkan ke schedule lain valid.                                                                                        | Nabila                               |
 | S4-AT-09D     | Ubah distribusi lab tanpa aksi enrollment; `scheduleIds` dan roster tidak berubah; Nadia membaca roster benar via `EnrollmentReader`.                                                  | Nabila, Khanza, Nadia                |
 | S4-AT-09E     | Sesi legacy tanpa `scheduleId`: kandidat `classId` hanya setelah jadwal target unik; ambigu → manual, bukan seluruh kelas.                                                             | Nabila, Nadia                        |
-| S4-AT-10      | Insert praktikan valid; duplikat ditolak.                                                                                                                                              | Khanza                               |
-| S4-AT-11      | Bulk praktikan menyimpan baris diterima secara independen.                                                                                                                             | Khanza                               |
-| S4-AT-12      | Insert Asprak mengaitkan akun dan assignment benar.                                                                                                                                    | Khanza                               |
-| S4-AT-13      | Bulk Asprak menolak role/kelas di luar scope.                                                                                                                                          | Khanza                               |
-| S4-AT-14      | Transfer tidak mengubah jadwal/sesi lama.                                                                                                                                              | Khanza                               |
+| S4-AT-10      | Single & multiple insert praktikan per kelas valid; duplikat di kelas sama ditolak.                                                                                                    | Khanza                               |
+| S4-AT-11      | Bulk CSV/Excel praktikan per kelas (format dokumen `enrollments`) menyimpan baris valid secara independen.                                                                             | Khanza                               |
+| S4-AT-12      | Insert Asprak per kelas menyimpan `asprakAssignments/{classId}_{uid}` dan menolak bila kelas sudah memiliki 2 Asprak aktif.                                                            | Khanza                               |
+| S4-AT-13      | Bulk CSV/Excel Asprak global lintas kelas memvalidasi `asprakDirectory`, `classId`, dan kuota kumulatif maks. 2 Asprak/kelas.                                                          | Khanza                               |
+| S4-AT-14      | Transfer praktikan & Asprak antar-kelas pada mata kuliah yang sama atomik, menjaga kuota maks. 2 Asprak/kelas, dan tidak mengubah jadwal/sesi lama.                                    | Khanza                               |
 | S4-AT-15      | Filter hari/minggu/bulan dan riwayat keuangan akurat.                                                                                                                                  | Khanza                               |
 | S4-AT-16      | Asprak tidak melihat kelas di luar assignment.                                                                                                                                         | Olivia                               |
 | S4-AT-17      | Buka/tutup sesi memicu status realtime.                                                                                                                                                | Olivia                               |

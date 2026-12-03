@@ -7,15 +7,12 @@ export type BackendCallableName =
   | 'verifyPayment'
   | 'openSession'
   | 'closeSession'
+  | 'notifySessionRescheduled'
   | 'issueAttendanceQr'
   | 'revokeAttendanceQr'
   | 'cancelAttendance'
   | 'reviewPermitDecision'
-  | 'syncAsprakAccess'
-  | 'addStudentToSchedule'
-  | 'removeStudentFromSchedule'
-  | 'transferStudentSchedule'
-  | 'readSessionRoster';
+  | 'syncAsprakAccess';
 
 const WORKER_PATH_MAP: Record<BackendCallableName, string> = {
   createFineIfLate: '/api/fines/evaluate-late',
@@ -23,15 +20,12 @@ const WORKER_PATH_MAP: Record<BackendCallableName, string> = {
   verifyPayment: '/api/payments/verify',
   openSession: '/api/sessions/open',
   closeSession: '/api/sessions/close',
+  notifySessionRescheduled: '/api/sessions/notify-rescheduled',
   issueAttendanceQr: '/api/sessions/qr/issue',
   revokeAttendanceQr: '/api/sessions/qr/revoke',
   cancelAttendance: '/api/attendances/cancel',
   reviewPermitDecision: '/api/permits/decision',
   syncAsprakAccess: '/api/asprak/sync-access',
-  addStudentToSchedule: '/api/enrollments/add',
-  removeStudentFromSchedule: '/api/enrollments/remove',
-  transferStudentSchedule: '/api/enrollments/transfer',
-  readSessionRoster: '/api/enrollments/roster',
 };
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -151,13 +145,6 @@ async function postWorkerEndpoint<TRequest>(
     }
     return { status: response.status, ok: response.ok, body: parsed };
   } catch (error) {
-    if (typeof __DEV__ === 'boolean' && __DEV__) {
-      console.warn('[backendClient] Worker request error', {
-        path,
-        status: null,
-        error: error instanceof Error ? `${error.name}: ${error.message}` : String(error),
-      });
-    }
     if (error instanceof Error && error.name === 'AbortError') {
       throw new BackendClientError(
         'functions/deadline-exceeded',
@@ -259,14 +246,6 @@ export async function invokeBackend<TRequest, TResponse>(
       typeof errPayload.error?.message === 'string' && errPayload.error.message.trim()
         ? errPayload.error.message.trim()
         : 'Permintaan ke server gagal diproses. Silakan coba lagi.';
-    if (typeof __DEV__ === 'boolean' && __DEV__) {
-      console.warn('[backendClient] Worker response error', {
-        path,
-        status: result.status,
-        code,
-        message,
-      });
-    }
     throw new BackendClientError(code, message, errPayload.error?.details);
   }
 

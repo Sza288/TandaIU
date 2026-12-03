@@ -9,6 +9,7 @@ import type {
 import {
   buildOutboxDocument,
   buildSessionOpenedNotificationSpec,
+  buildSessionRescheduledNotificationSpec,
   deliverNotificationOutboxEntry,
   OUTBOX_COLLECTION,
   type FcmSender,
@@ -171,6 +172,113 @@ export async function handleOpenSession(
   }
 
   return { ok: true };
+}
+
+const ALLOWED_RESCHEDULE_FIELDS = new Set(['startsAt', 'endsAt', 'laboratoryId']);
+
+export async function handleNotifySessionRescheduled(
+  auth: SessionControlAuth | undefined,
+  rawData: unknown,
+  deps: {
+    db: FirestoreClient;
+    env: WorkerEnv;
+    fetchImpl?: typeof fetch;
+    fcmSender?: FcmSender;
+  },
+): Promise<{ ok: true; notifiedCount: number }> {
+  if (!auth?.uid) {
+    throw new ApiError('unauthenticated', 'Autentikasi diperlukan.');
+  }
+  const sessionId = readSessionId(rawData);
+  const rawFields =
+    typeof rawData === 'object' && rawData !== null && 'changedFields' in rawData
+      ? (rawData as { changedFields?: unknown }).changedFields
+      : undefined;
+  const changedFields = Array.isArray(rawFields)
+    ? rawFields
+        .filter((item): item is string => typeof item === 'string' && ALLOWED_RESCHEDULE_FIELDS.has(item))
+    : [];
+
+  const { db, env } = deps;
+  const session = await db.runTransaction(async (tx) => {
+    const [profileSnapshot, sessionSnapshot] = await Promise.all([
+      tx.get(`users/${auth.uid}`),
+      tx.get(`sessions/${sessionId}`),
+    ]);
+    if (!profileSnapshot.exists || !profileSnapshot.data) {
+      throw new ApiError('permission-denied', 'Profil pengguna tidak ditemukan.');
+    }
+    if (!sessionSnapshot.exists || !sessionSnapshot.data) {
+      throw new ApiError('not-found', 'Sesi tidak ditemukan.');
+    }
+    const actor = createActor(auth.uid, profileSnapshot.data, auth.claims);
+    const isActiveAslab = actor?.role === 'aslab' && profileSnapshot.data.active !== false;
+    const allowed = Boolean(
+      actor && (isActiveAslab || (await canManageSessionInTransaction(tx, actor, sessionSnapshot.data))),
+    );
+    if (!allowed) {
+      throw new ApiError('permission-denied', 'Akun tidak berwenang mengirim notifikasi sesi ini.');
+    }
+    if (sessionSnapshot.data.status !== 'terjadwal') {
+      throw new ApiError('failed-precondition', 'Notifikasi pindah sesi hanya berlaku untuk sesi terjadwal.');
+    }
+    return sessionSnapshot.data;
+  });
+
+  const classId = typeof session.classId === 'string' ? session.classId.trim() : '';
+  if (!classId) {
+    return { ok: true, notifiedCount: 0 };
+  }
+
+  const enrollments = await db.query('enrollments', [
+    { field: 'classId', op: '==', value: classId },
+  ]);
+  const uids = [...new Set(
+    enrollments
+      .filter((doc) => doc.data?.active !== false)
+      .map((doc) => (typeof doc.data?.praktikanId === 'string' ? doc.data.praktikanId.trim() : ''))
+      .filter(Boolean),
+  )];
+  if (uids.length === 0) {
+    return { ok: true, notifiedCount: 0 };
+  }
+
+  const startsAtMs = valueToMillis(session.startsAt) ?? 0;
+  const endsAtMs = valueToMillis(session.endsAt) ?? 0;
+  const labId = typeof session.laboratoryId === 'string' ? session.laboratoryId.trim() : '';
+  const revisionKey = `${startsAtMs}_${endsAtMs}_${labId || 'nolab'}`;
+  const spec = buildSessionRescheduledNotificationSpec({
+    sessionId,
+    scheduleId: session.scheduleId,
+    practicumName: session.practicumName,
+    courseId: session.courseId,
+    className: session.className,
+    changedFields,
+    revisionKey,
+  });
+
+  const outboxPath = `${OUTBOX_COLLECTION}/${spec.outboxId}`;
+  const existing = await db.getDoc(outboxPath);
+  if (!existing.exists) {
+    await db.setDoc(
+      outboxPath,
+      buildOutboxDocument({
+        type: 'schedule_changed',
+        uids,
+        title: spec.title,
+        body: spec.body,
+        data: spec.data,
+        now: FirestoreTimestamp.now(),
+      }),
+      { createOnly: true },
+    );
+  }
+  await deliverNotificationOutboxEntry(db, spec.outboxId, env, {
+    fetchImpl: deps.fetchImpl,
+    senderOverride: deps.fcmSender,
+  });
+
+  return { ok: true, notifiedCount: uids.length };
 }
 
 export async function handleCloseSession(

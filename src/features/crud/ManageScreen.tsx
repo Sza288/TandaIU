@@ -26,6 +26,7 @@ import { setLaboratoryActive } from '../../services/laboratoryService';
 import type { LaboratoryDoc } from '../../types/praktikum';
 import { colors, fonts, radius, shadows, spacing } from '../../theme';
 import { formatDateShort, formatTimeRange } from '../../utils/format';
+import { compareByRecentFirst } from '../../utils/recentOrder';
 import CrudCard from './CrudCard';
 import {
   DAY_LABELS,
@@ -91,7 +92,12 @@ export default function ManageScreen() {
           item.lecturer ?? '',
         ].some((value) => value.toLocaleLowerCase('id-ID').includes(needle));
       })
-      .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
+      .sort((a, b) => compareByRecentFirst(
+        'sessions',
+        a,
+        b,
+        (left, right) => Date.parse(left.startsAt) - Date.parse(right.startsAt),
+      ));
   }, [scheduledSessions, sessionQuery]);
 
   const resetSessionFilters = () => {
@@ -217,6 +223,18 @@ export default function ManageScreen() {
             <Text style={styles.errorText}>{deleteError}</Text>
           </View>
         ) : null}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Buka pendaftaran praktikan"
+          onPress={() => router.push('/assistant/manage/enrollments')}
+          style={({ pressed }) => [styles.enrollmentLink, pressed ? styles.pressed : null]}
+        >
+          <Ionicons name="person-add-outline" size={18} color={colors.primaryDark} />
+          <Text style={styles.enrollmentLinkText}>Pendaftaran Praktikan</Text>
+          <Text style={styles.filterCount}>Tinjau pendaftar</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.primaryDark} />
+        </Pressable>
 
         <View style={styles.tabs}>
           {TABS.map((item) => {

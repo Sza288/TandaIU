@@ -1,9 +1,10 @@
-import { addDoc, getDoc, getDocs, setDoc } from 'firebase/firestore';
+import { addDoc, getDoc, getDocs, setDoc, updateDoc } from 'firebase/firestore';
 
 import { dosen } from '../data/dosen';
 import {
   createSession,
   getAllLaboratories,
+  updateSession,
   validateClassInput,
   validateScheduleInput,
   validateSessionInput,
@@ -19,6 +20,7 @@ jest.mock('firebase/firestore', () => ({
   addDoc: jest.fn(),
   collection: jest.fn(),
   deleteDoc: jest.fn(),
+  deleteField: jest.fn(() => '__deleteField__'),
   doc: jest.fn(),
   documentId: jest.fn(() => '__name__'),
   getDoc: jest.fn(),
@@ -347,5 +349,159 @@ describe('validateClassInput', () => {
 
   it('accepts a valid class input', () => {
     expect(() => validateClassInput(validClass)).not.toThrow();
+  });
+});
+
+describe('updateSession (Pindah Sesi)', () => {
+  it('moves a scheduled session to another day, time, and active lab while preserving scheduleId', async () => {
+    const currentSessionDoc = {
+      id: 'session-1',
+      exists: () => true,
+      data: () => ({
+        classId: validSession.classId,
+        courseId: validSession.courseId,
+        practicumName: validSession.practicumName,
+        className: validSession.className,
+        startsAt: new Date('2026-10-27T08:00:00+07:00'),
+        endsAt: new Date('2026-10-27T10:00:00+07:00'),
+        status: 'terjadwal',
+        lecturerId: validSession.lecturerId,
+        lecturer: validSession.lecturer,
+        semester: 3,
+        semesterParity: 'ganjil',
+        assistantUid: 'assistant-1',
+        laboratoryId: 'lab-old',
+        scheduleId: 'sch-original',
+      }),
+    };
+    const newLabDoc = {
+      id: 'lab-new',
+      exists: () => true,
+      data: () => ({
+        name: 'Lab Pengganti',
+        isActive: true,
+        courseIds: [validSession.courseId],
+      }),
+    };
+    const oldLabDoc = {
+      id: 'lab-old',
+      exists: () => true,
+      data: () => ({
+        name: 'Lab Lama',
+        isActive: true,
+        courseIds: [validSession.courseId],
+      }),
+    };
+
+    (getDoc as jest.Mock)
+      .mockResolvedValueOnce(currentSessionDoc) // getSessionById
+      .mockResolvedValueOnce(newLabDoc) // resolveLaboratoryForCourse
+      .mockResolvedValueOnce(oldLabDoc); // getLaboratoryById(current.laboratoryId)
+
+    (getDocs as jest.Mock).mockResolvedValueOnce({
+      docs: [
+        {
+          id: validSession.classId,
+          data: () => ({
+            courseId: validSession.courseId,
+            className: validSession.className,
+            createdAt: '2026-10-01T00:00:00+07:00',
+            semester: 3,
+            semesterParity: 'ganjil',
+            assistantUid: 'assistant-1',
+          }),
+        },
+      ],
+    });
+    (updateDoc as jest.Mock).mockResolvedValue(undefined);
+
+    const movedInput: SessionInput = {
+      ...validSession,
+      startsAt: '2026-10-29T13:00:00+07:00',
+      endsAt: '2026-10-29T15:00:00+07:00',
+      laboratoryId: 'lab-new',
+    };
+
+    const updated = await updateSession('session-1', movedInput);
+
+    expect(updated.scheduleId).toBe('sch-original');
+    expect(updated.laboratoryId).toBe('lab-new');
+    expect(updateDoc).toHaveBeenCalledTimes(1);
+    const writtenPayload = (updateDoc as jest.Mock).mock.calls[0][1];
+    expect(writtenPayload.scheduleId).toBe('sch-original');
+    expect(writtenPayload.laboratoryId).toBe('lab-new');
+    expect(writtenPayload.startsAt).toBeInstanceOf(Date);
+    expect(writtenPayload.endsAt).toBeInstanceOf(Date);
+    expect(writtenPayload.startsAt.getTime()).toBe(Date.parse(movedInput.startsAt));
+  });
+
+  it('rejects moving a session to an inactive laboratory', async () => {
+    const currentSessionDoc = {
+      id: 'session-1',
+      exists: () => true,
+      data: () => ({
+        classId: validSession.classId,
+        courseId: validSession.courseId,
+        practicumName: validSession.practicumName,
+        className: validSession.className,
+        startsAt: new Date('2026-10-27T08:00:00+07:00'),
+        endsAt: new Date('2026-10-27T10:00:00+07:00'),
+        status: 'terjadwal',
+        lecturerId: validSession.lecturerId,
+        lecturer: validSession.lecturer,
+        semester: 3,
+        semesterParity: 'ganjil',
+        assistantUid: 'assistant-1',
+        laboratoryId: 'lab-old',
+        scheduleId: 'sch-original',
+      }),
+    };
+    const inactiveLabDoc = {
+      id: 'lab-inactive',
+      exists: () => true,
+      data: () => ({
+        name: 'Lab Nonaktif',
+        isActive: false,
+        courseIds: [validSession.courseId],
+      }),
+    };
+
+    (getDoc as jest.Mock)
+      .mockResolvedValueOnce(currentSessionDoc)
+      .mockResolvedValueOnce(inactiveLabDoc);
+    (getDocs as jest.Mock).mockResolvedValueOnce({
+      docs: [
+        {
+          id: validSession.classId,
+          data: () => ({
+            courseId: validSession.courseId,
+            className: validSession.className,
+            createdAt: '2026-10-01T00:00:00+07:00',
+            semester: 3,
+            semesterParity: 'ganjil',
+            assistantUid: 'assistant-1',
+          }),
+        },
+      ],
+    });
+
+    await expect(
+      updateSession('session-1', { ...validSession, laboratoryId: 'lab-inactive' }),
+    ).rejects.toThrow(/nonaktif/i);
+    expect(updateDoc).not.toHaveBeenCalled();
+  });
+
+  it('rejects updating a session whose status is not terjadwal', async () => {
+    (getDoc as jest.Mock).mockResolvedValueOnce({
+      id: 'session-open',
+      exists: () => true,
+      data: () => ({
+        ...validSession,
+        status: 'dibuka',
+      }),
+    });
+
+    await expect(updateSession('session-open', validSession)).rejects.toThrow(/dibuka/i);
+    expect(updateDoc).not.toHaveBeenCalled();
   });
 });

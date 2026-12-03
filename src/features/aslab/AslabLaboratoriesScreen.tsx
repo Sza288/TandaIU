@@ -111,7 +111,6 @@ export default function AslabLaboratoriesScreen() {
                 </View>
                 <View style={styles.cardHeaderCopy}>
                   <Text style={styles.title}>{laboratory.name}</Text>
-                  <Text style={styles.idText}>ID: {laboratory.id}</Text>
                 </View>
                 <View style={[
                   styles.statusBadge,

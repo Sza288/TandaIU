@@ -40,7 +40,7 @@ const FEEDBACK_COLORS = {
 };
 
 export default function PraktikanReviewScreen() {
-  const { data: reviews, error: reviewsError } = useReviews();
+  const reviews = useReviews();
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
@@ -339,12 +339,7 @@ export default function PraktikanReviewScreen() {
                   </View>
                 </View>
 
-                {reviewsError ? (
-                  <View style={styles.emptyListCard}>
-                    <Ionicons name="alert-circle-outline" size={24} color={colors.danger} />
-                    <Text style={styles.emptyListText}>{reviewsError}</Text>
-                  </View>
-                ) : myReviews.length === 0 ? (
+                {myReviews.length === 0 ? (
                   <View style={styles.emptyListCard}>
                     <Ionicons name="chatbubble-ellipses-outline" size={24} color={colors.primary} />
                     <Text style={styles.emptyListText}>

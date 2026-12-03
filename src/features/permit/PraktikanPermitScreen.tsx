@@ -38,19 +38,18 @@ function isPermitEligibleSession(session: PracticumSession, now = Date.now()): b
 }
 
 type Feedback = {
-  tone: 'success' | 'warning' | 'error';
+  tone: 'success' | 'error';
   title: string;
   message: string;
 };
 
 const FEEDBACK_COLORS = {
   success: { backgroundColor: colors.successBg, borderColor: colors.success, icon: 'checkmark-circle' as const, iconColor: colors.success },
-  warning: { backgroundColor: colors.warningBg, borderColor: colors.warning, icon: 'alert-circle' as const, iconColor: colors.warning },
   error: { backgroundColor: colors.dangerBg, borderColor: colors.danger, icon: 'close-circle' as const, iconColor: colors.danger },
 };
 
 export default function PraktikanPermitScreen() {
-  const { data: permits, error: permitsError } = usePermits();
+  const permits = usePermits();
   const authSession = useAuthSession();
   const profile = authSession?.status === 'authenticated' ? authSession.profile : null;
   const activePraktikan = getAuthenticatedPraktikanIdentity(profile);
@@ -147,46 +146,50 @@ export default function PraktikanPermitScreen() {
     setFeedback(null);
   };
 
-  const handleSubmit = async () => {
+  const validateBeforeSubmit = (): Feedback | null => {
     if (!sessionId) {
-      setFeedback({
+      return {
         tone: 'error',
         title: 'Sesi belum dipilih',
         message: 'Pilih sesi praktikum yang ingin diajukan izinnya.',
-      });
-      return;
+      };
     }
     const chosenSession = sessionById.get(sessionId);
     if (!chosenSession || !isPermitEligibleSession(chosenSession)) {
-      setFeedback({
+      return {
         tone: 'error',
         title: 'Sesi tidak dapat diajukan izin',
         message: 'Izin hanya dapat diajukan untuk sesi terjadwal atau dibuka yang belum melewati tanggal/jam selesai.',
-      });
-      return;
+      };
     }
     if (!hasIdentity || !studentId || !studentName) {
-      setFeedback({
+      return {
         tone: 'error',
         title: 'Identitas belum siap',
         message: 'Profil akun belum lengkap untuk mengajukan izin.',
-      });
-      return;
+      };
     }
     if (reason.trim().length < MIN_REASON_LENGTH) {
-      setFeedback({
+      return {
         tone: 'error',
         title: 'Alasan terlalu singkat',
         message: `Tuliskan alasan izin minimal ${MIN_REASON_LENGTH} karakter.`,
-      });
-      return;
+      };
     }
     if (submittedSessionIds.has(sessionId)) {
-      setFeedback({
+      return {
         tone: 'error',
         title: 'Izin sudah diajukan',
         message: 'Setiap sesi hanya dapat diajukan izin satu kali.',
-      });
+      };
+    }
+    return null;
+  };
+
+  const handleSubmit = async () => {
+    const validationError = validateBeforeSubmit();
+    if (validationError || !sessionId || !studentId || !studentName) {
+      setFeedback(validationError);
       return;
     }
 
@@ -206,15 +209,11 @@ export default function PraktikanPermitScreen() {
       }
 
       setReason('');
-      const usedFallback = result.permit.sentimentSource === 'fallback';
+      setSessionId(null);
       setFeedback({
-        tone: usedFallback ? 'warning' : 'success',
-        title: usedFallback
-          ? 'Pengajuan terkirim dengan analisis cadangan'
-          : 'Pengajuan izin terkirim',
-        message: usedFallback
-          ? `Sentimen alasan: ${result.permit.sentiment}. Analisis cadangan digunakan. Asisten akan meninjau pengajuanmu.`
-          : `Sentimen alasan: ${result.permit.sentiment}. Asisten akan meninjau pengajuanmu.`,
+        tone: 'success',
+        title: 'Pengajuan izin terkirim',
+        message: 'Asisten akan meninjau pengajuanmu.',
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Terjadi kesalahan yang tidak diketahui.';
@@ -379,12 +378,7 @@ export default function PraktikanPermitScreen() {
                   </View>
                 </View>
 
-                {permitsError ? (
-                  <View style={styles.emptyListCard}>
-                    <Ionicons name="alert-circle-outline" size={24} color={colors.danger} />
-                    <Text style={styles.emptyListText}>{permitsError}</Text>
-                  </View>
-                ) : myPermits.length === 0 ? (
+                {myPermits.length === 0 ? (
                   <View style={styles.emptyListCard}>
                     <Ionicons name="document-text-outline" size={24} color={colors.primary} />
                     <Text style={styles.emptyListText}>

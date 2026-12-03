@@ -1,16 +1,11 @@
 import { verifyFirebaseIdToken } from './auth/firebaseJwt.js';
 import { handleSyncAsprakAccess } from './domain/asprakAccess.js';
-import {
-  handleAddStudentToSchedule,
-  handleReadSessionRoster,
-  handleRemoveStudentFromSchedule,
-  handleTransferStudentSchedule,
-} from './domain/enrollmentControl.js';
 import { handleReviewPermitDecision } from './domain/reviewPermitDecision.js';
 import {
   handleCancelAttendance,
   handleCloseSession,
   handleIssueAttendanceQr,
+  handleNotifySessionRescheduled,
   handleOpenSession,
   handleRevokeAttendanceQr,
 } from './domain/sessionControl.js';
@@ -204,6 +199,16 @@ export async function handleWorkerRequest(
       return jsonResponse(200, data, corsHeaders);
     }
 
+    if (pathname === '/api/sessions/notify-rescheduled') {
+      const data = await handleNotifySessionRescheduled(auth, body, {
+        db,
+        env,
+        fetchImpl: deps.fetchImpl,
+        fcmSender: deps.fcmSender,
+      });
+      return jsonResponse(200, data, corsHeaders);
+    }
+
     if (pathname === '/api/sessions/close') {
       const data = await handleCloseSession(auth, body, db);
       return jsonResponse(200, data, corsHeaders);
@@ -231,26 +236,6 @@ export async function handleWorkerRequest(
         fetchImpl: deps.fetchImpl,
         fcmSender: deps.fcmSender,
       });
-      return jsonResponse(200, data, corsHeaders);
-    }
-
-    if (pathname === '/api/enrollments/add') {
-      const data = await handleAddStudentToSchedule(auth, body, db);
-      return jsonResponse(200, data, corsHeaders);
-    }
-
-    if (pathname === '/api/enrollments/remove') {
-      const data = await handleRemoveStudentFromSchedule(auth, body, db);
-      return jsonResponse(200, data, corsHeaders);
-    }
-
-    if (pathname === '/api/enrollments/transfer') {
-      const data = await handleTransferStudentSchedule(auth, body, db);
-      return jsonResponse(200, data, corsHeaders);
-    }
-
-    if (pathname === '/api/enrollments/roster') {
-      const data = await handleReadSessionRoster(auth, body, db);
       return jsonResponse(200, data, corsHeaders);
     }
 

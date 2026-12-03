@@ -122,7 +122,7 @@ export function requiredRoles(pathname: string): readonly UserRole[] | undefined
     || pathname.startsWith('/schedule/')
     || pathname === '/maps'
   ) {
-    return ['asisten', 'asprak', 'praktikan'];
+    return ['aslab', 'asisten', 'asprak', 'praktikan'];
   }
   if (pathname === '/assistant' || pathname.startsWith('/assistant/')) {
     return ['asisten', 'asprak'];

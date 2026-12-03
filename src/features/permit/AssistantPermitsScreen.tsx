@@ -35,15 +35,9 @@ const FILTERS: { key: FilterKey; label: string }[] = [
   { key: 'rejected', label: 'Ditolak' },
 ];
 
-const STATUS_BY_FILTER: Record<Exclude<FilterKey, 'all'>, PermitStatus> = {
-  pending: 'pending',
-  approved: 'approved',
-  rejected: 'rejected',
-};
-
 export default function AssistantPermitsScreen() {
   const { data: sessions } = useSessions();
-  const { data: permits, error: permitsError } = usePermits();
+  const permits = usePermits();
   const [filter, setFilter] = useState<FilterKey>('pending');
   const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<{
@@ -69,7 +63,7 @@ export default function AssistantPermitsScreen() {
   const visiblePermits = useMemo(() => {
     const filtered = filter === 'all'
       ? permits
-      : permits.filter((permit) => permit.status === STATUS_BY_FILTER[filter]);
+      : permits.filter((permit) => permit.status === filter);
     return [...filtered].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [filter, permits]);
 
@@ -82,10 +76,10 @@ export default function AssistantPermitsScreen() {
   };
 
   const runReview = async (permit: Permit, status: PermitDecision) => {
-    setReviewingId(permit.id);
-    setFeedback(null);
+    setReviewingId(permit.id);  // tandai: lagi diproses (loading)
+    setFeedback(null); // hapus pesan lama
     try {
-      const result = await decidePermit(permit.id, status);
+      const result = await decidePermit(permit.id, status); //tunggu proses selesai
       if (!result.ok) {
         setFeedback({ tone: 'error', message: result.reason });
         return;
@@ -98,7 +92,7 @@ export default function AssistantPermitsScreen() {
       const message = error instanceof Error ? error.message : 'Terjadi kesalahan yang tidak diketahui.';
       setFeedback({ tone: 'error', message });
     } finally {
-      setReviewingId(null);
+      setReviewingId(null);  //apapun hasilnya,loading dimatikan
     }
   };
 
@@ -169,15 +163,7 @@ export default function AssistantPermitsScreen() {
           </View>
         ) : null}
 
-        {permitsError ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="alert-circle-outline" size={26} color={colors.danger} />
-            </View>
-            <Text style={styles.emptyTitle}>Pengajuan izin tidak dapat dimuat</Text>
-            <Text style={styles.emptyDescription}>{permitsError}</Text>
-          </View>
-        ) : visiblePermits.length === 0 ? (
+        {visiblePermits.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
               <Ionicons name="document-text-outline" size={26} color={colors.primary} />
@@ -303,12 +289,6 @@ function PermitReviewCard({
 
       <Text style={styles.reasonLabel}>Alasan izin</Text>
       <Text style={styles.reason}>{permit.reason}</Text>
-      {permit.sentiment ? (
-        <Text style={styles.sentiment}>
-          Sentimen: {permit.sentiment}
-          {permit.sentimentSource === 'fallback' ? ' · Analisis cadangan' : ' · Model lokal'}
-        </Text>
-      ) : null}
 
       <Text style={styles.timestamp}>
         Diajukan {formatDateTime(permit.createdAt)}
@@ -515,12 +495,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 12,
     lineHeight: 18,
-  },
-  sentiment: {
-    marginTop: spacing.xs,
-    color: colors.textSecondary,
-    fontFamily: fonts.semiBold,
-    fontSize: 12,
   },
   timestamp: {
     color: colors.textMuted,

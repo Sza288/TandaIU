@@ -18,8 +18,14 @@ import DashboardHeroCard from '../../components/DashboardHeroCard';
 import { usePraktikanAttendance } from '../../hooks/useAttendanceRecords';
 import { useEnrollments } from '../../hooks/useEnrollments';
 import { useFines } from '../../hooks/useFines';
+import {
+  useMyPraktikanEnrollment,
+  useMyStudentDirectory,
+} from '../../hooks/usePraktikanEnrollment';
 import { useSessions } from '../../hooks/useSessions';
+import { submitPraktikanEnrollment } from '../../services/praktikanEnrollmentService';
 import { useAuthSession } from '../auth/AuthSessionContext';
+import OptionPicker from '../crud/OptionPicker';
 import { PAYMENT_ROUTES } from '../payment/paymentRoutes';
 import { colors, fonts, radius, spacing } from '../../theme';
 import { PracticumSession } from '../../types';
@@ -83,7 +89,13 @@ export default function PraktikanHomeScreen() {
     activePraktikanId ? { praktikanId: activePraktikanId } : undefined,
   );
   const attendanceResult = usePraktikanAttendance(activePraktikanId);
+  const myEnrollmentResult = useMyPraktikanEnrollment(activePraktikanId);
+  const myDirectoryResult = useMyStudentDirectory(activePraktikanId);
   const finesResult = useFines();
+  const [enrollmentSemester, setEnrollmentSemester] = useState<number | null>(null);
+  const [semesterPickerVisible, setSemesterPickerVisible] = useState(false);
+  const [enrollmentSubmitting, setEnrollmentSubmitting] = useState(false);
+  const [enrollmentSubmitError, setEnrollmentSubmitError] = useState<string | null>(null);
   const activeFinesCount = useMemo(
     () =>
       finesResult.data.filter(
@@ -134,7 +146,6 @@ export default function PraktikanHomeScreen() {
         session: sessionById.get(item.sessionId),
       }));
   }, [attendanceResult.data, sessionResult.data]);
-  const notificationCount = openSessions.length;
 
   const handleOpenSchedule = () => router.replace('/schedule/schedules' as Href);
   const handleOpenSessions = () => router.push('/schedule');
@@ -147,6 +158,90 @@ export default function PraktikanHomeScreen() {
   };
   const handleOpenPresensi = (sessionId: string) => {
     handleOpenSession(sessionId);
+  };
+
+  const retryEnrollmentStatus = () => {
+    myEnrollmentResult.retry();
+    myDirectoryResult.retry();
+  };
+
+  const myEnrollment = myEnrollmentResult.data;
+  const directoryStudent = myDirectoryResult.data;
+  const enrollmentStatusLoading = myEnrollmentResult.loading || myDirectoryResult.loading;
+  const enrollmentStatusError = myEnrollmentResult.error ?? myDirectoryResult.error;
+  const enrollmentStatusResolved = !enrollmentStatusLoading && !enrollmentStatusError;
+  const directoryVerified = Boolean(directoryStudent);
+  const manualEnrollmentAccepted = myEnrollment?.status === 'accepted';
+  const needsEnrollment = Boolean(activePraktikanId)
+    && enrollmentStatusResolved
+    && !directoryVerified
+    && !myEnrollment;
+  const canResubmitEnrollment = !directoryVerified && myEnrollment?.status === 'rejected';
+  const showEnrollmentForm = needsEnrollment || canResubmitEnrollment;
+  const showEnrollmentCard = Boolean(activePraktikanId)
+    && !myDirectoryResult.loading
+    && !directoryVerified
+    && (needsEnrollment || canResubmitEnrollment || Boolean(enrollmentStatusError));
+  const enrollmentSemesterValue = enrollmentSemester ?? (canResubmitEnrollment ? myEnrollment?.semester ?? null : null);
+  const enrollmentBadgeStatus = myEnrollment?.status ?? null;
+  const enrollmentIcon = enrollmentBadgeStatus === 'accepted'
+    ? 'checkmark-circle-outline'
+    : enrollmentBadgeStatus === 'rejected'
+      ? 'close-circle-outline'
+      : 'hourglass-outline';
+  const enrollmentStatusLabel = !enrollmentBadgeStatus
+    ? 'Belum terdaftar'
+    : enrollmentBadgeStatus === 'accepted'
+      ? 'Disetujui'
+      : enrollmentBadgeStatus === 'rejected'
+        ? 'Ditolak'
+        : 'Menunggu';
+  const enrollmentDescription = enrollmentStatusLoading
+    ? 'Memeriksa status pendaftaran praktikan...'
+    : enrollmentStatusError
+      ? `Gagal memuat status pendaftaran. ${enrollmentStatusError}`
+      : !myEnrollment
+        ? 'Kamu belum terdaftar. Pilih semester lalu kirim pendaftaran untuk disetujui aslab.'
+        : myEnrollment.status === 'accepted'
+          ? `Pendaftaran semester ${myEnrollment.semester} disetujui. Menunggu distribusi kelas oleh aslab.`
+          : myEnrollment.status === 'rejected'
+            ? `Pendaftaran semester ${myEnrollment.semester} ditolak.${myEnrollment.rejectionReason ? ` ${myEnrollment.rejectionReason}` : ' Silakan kirim ulang.'}`
+            : `Pendaftaran semester ${myEnrollment.semester} menunggu persetujuan aslab.`;
+  const notificationCount = openSessions.length + (myEnrollment ? 1 : 0);
+  const semesterOptions = Array.from({ length: 8 }, (_, index) => {
+    const value = index + 1;
+    return {
+      label: `Semester ${value}`,
+      description: value % 2 === 1 ? 'Ganjil' : 'Genap',
+      value: String(value),
+    };
+  });
+
+  const handleSubmitEnrollment = async () => {
+    if (!profile || profile.role !== 'praktikan') {
+      return;
+    }
+    if (!enrollmentSemesterValue) {
+      setEnrollmentSubmitError('Pilih semester praktikan terlebih dahulu.');
+      return;
+    }
+    setEnrollmentSubmitting(true);
+    setEnrollmentSubmitError(null);
+    try {
+      await submitPraktikanEnrollment({
+        uid: profile.uid,
+        name: profile.name,
+        email: profile.email,
+        studentCode: profile.studentCode ?? activePraktikan?.studentCode ?? '',
+        semester: enrollmentSemesterValue,
+      });
+    } catch (error) {
+      setEnrollmentSubmitError(
+        error instanceof Error ? error.message : 'Pendaftaran gagal dikirim. Coba lagi.',
+      );
+    } finally {
+      setEnrollmentSubmitting(false);
+    }
   };
 
   return (
@@ -220,6 +315,100 @@ export default function PraktikanHomeScreen() {
 
         {activePraktikan ? (
           <>
+            {showEnrollmentCard ? (
+              <View style={styles.enrollmentCard}>
+                <View style={styles.enrollmentHeader}>
+                  <View style={styles.enrollmentIconCircle}>
+                    <Ionicons
+                      name={enrollmentIcon}
+                      size={20}
+                      color={enrollmentBadgeStatus === 'rejected' ? colors.danger : colors.primaryDark}
+                    />
+                  </View>
+                  <View style={styles.enrollmentCopy}>
+                    <Text style={styles.enrollmentTitle}>Pendaftaran praktikan</Text>
+                    <Text style={styles.enrollmentDescription}>{enrollmentDescription}</Text>
+                  </View>
+                  {enrollmentBadgeStatus ? (
+                    <View style={[
+                      styles.enrollmentBadge,
+                      enrollmentBadgeStatus === 'accepted' && styles.enrollmentBadgeAccepted,
+                      enrollmentBadgeStatus === 'rejected' && styles.enrollmentBadgeRejected,
+                    ]}>
+                      <Text style={[
+                        styles.enrollmentBadgeText,
+                        enrollmentBadgeStatus === 'accepted' && styles.enrollmentBadgeTextAccepted,
+                        enrollmentBadgeStatus === 'rejected' && styles.enrollmentBadgeTextRejected,
+                      ]}>
+                        {enrollmentStatusLabel}
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+
+                {enrollmentStatusError ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Muat ulang status pendaftaran"
+                    onPress={retryEnrollmentStatus}
+                    style={({ pressed }) => [
+                      styles.enrollmentSelect,
+                      pressed && styles.enrollmentSelectPressed,
+                    ]}
+                  >
+                    <Ionicons name="refresh-outline" size={18} color={colors.primaryDark} />
+                    <Text style={styles.enrollmentSelectText}>Muat ulang status</Text>
+                  </Pressable>
+                ) : null}
+
+                {showEnrollmentForm ? (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Pilih semester pendaftaran"
+                      disabled={enrollmentSubmitting}
+                      onPress={() => setSemesterPickerVisible(true)}
+                      style={({ pressed }) => [
+                        styles.enrollmentSelect,
+                        pressed && styles.enrollmentSelectPressed,
+                      ]}
+                    >
+                      <Ionicons name="school-outline" size={18} color={colors.inkMuted} />
+                      <Text style={[
+                        styles.enrollmentSelectText,
+                        !enrollmentSemesterValue && styles.enrollmentSelectPlaceholder,
+                      ]}>
+                        {enrollmentSemesterValue
+                          ? `Semester ${enrollmentSemesterValue}`
+                          : 'Pilih semester praktikan'}
+                      </Text>
+                      <Ionicons name="chevron-down" size={18} color={colors.inkMuted} />
+                    </Pressable>
+                    {enrollmentSubmitError ? (
+                      <Text style={styles.enrollmentError}>{enrollmentSubmitError}</Text>
+                    ) : null}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Kirim pendaftaran praktikan"
+                      disabled={enrollmentSubmitting}
+                      onPress={handleSubmitEnrollment}
+                      style={({ pressed }) => [
+                        styles.enrollmentSubmit,
+                        pressed && styles.enrollmentSubmitPressed,
+                        enrollmentSubmitting && styles.enrollmentSubmitDisabled,
+                      ]}
+                    >
+                      {enrollmentSubmitting ? (
+                        <ActivityIndicator color={colors.textOnPrimary} size="small" />
+                      ) : (
+                        <Text style={styles.enrollmentSubmitText}>Kirim pendaftaran</Text>
+                      )}
+                    </Pressable>
+                  </>
+                ) : null}
+              </View>
+            ) : null}
+
             <View style={styles.iconStripRow}>
               <QuickIcon icon="layers-outline" label="Sesi" onPress={handleOpenSessions} />
               <QuickIcon icon="document-text-outline" label="Izin" onPress={handleOpenPermit} />
@@ -464,6 +653,18 @@ export default function PraktikanHomeScreen() {
 
       <BottomNav />
 
+      <OptionPicker
+        title="Pilih semester"
+        options={semesterOptions}
+        selectedValue={enrollmentSemesterValue ? String(enrollmentSemesterValue) : undefined}
+        onSelect={(value) => {
+          setEnrollmentSemester(Number(value));
+          setEnrollmentSubmitError(null);
+        }}
+        onClose={() => setSemesterPickerVisible(false)}
+        visible={semesterPickerVisible}
+      />
+
       <Modal
         visible={notifSheetOpen}
         transparent
@@ -511,18 +712,47 @@ export default function PraktikanHomeScreen() {
                 }
               }}
             >
-              {openSessions.length === 0 && recentAttendances.length === 0 ? (
+              {notificationCount === 0 && recentAttendances.length === 0 ? (
                 <View style={styles.emptyCardBody}>
                   <View style={styles.emptyIconCircle}>
                     <Ionicons name="notifications-off-outline" size={22} color={colors.primaryDark} />
                   </View>
                   <Text style={styles.emptyTitle}>Belum ada notifikasi</Text>
                   <Text style={styles.emptyDescription}>
-                    Pengingat sesi presensi dibuka dan riwayat aktivitas terbaru akan tampil di sini.
+                    Info pendaftaran, pengingat sesi presensi dibuka, dan riwayat aktivitas terbaru
+                    akan tampil di sini.
                   </Text>
                 </View>
               ) : (
                 <>
+                  {myEnrollment ? (
+                    <View style={styles.notifRow}>
+                      <View style={manualEnrollmentAccepted ? styles.notifIconDone : styles.notifIconActive}>
+                        <Ionicons
+                          name={enrollmentIcon}
+                          size={18}
+                          color={enrollmentBadgeStatus === 'rejected' ? colors.danger : colors.primaryDark}
+                        />
+                      </View>
+                      <View style={styles.notifCopy}>
+                        <Text style={styles.notifTitle} numberOfLines={1}>
+                          {myEnrollment.status === 'accepted'
+                            ? 'Sudah terdaftar'
+                            : myEnrollment.status === 'rejected'
+                              ? 'Pendaftaran ditolak'
+                              : 'Menunggu persetujuan'}
+                        </Text>
+                        <Text style={styles.notifBody} numberOfLines={2}>
+                          {myEnrollment.status === 'accepted'
+                            ? `Pendaftaran praktikan semester ${myEnrollment.semester} telah disetujui aslab.`
+                            : myEnrollment.status === 'rejected'
+                              ? `Pendaftaran praktikan semester ${myEnrollment.semester} ditolak.${myEnrollment.rejectionReason ? ` ${myEnrollment.rejectionReason}` : ''} Silakan kirim ulang.`
+                              : `Pendaftaran praktikan semester ${myEnrollment.semester} sedang menunggu persetujuan aslab.`}
+                        </Text>
+                      </View>
+                    </View>
+                  ) : null}
+
                   {openSessions.map((session) => (
                     <Pressable
                       key={`open-${session.id}`}
@@ -1220,5 +1450,88 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     fontSize: 12,
     lineHeight: 17,
+  },
+  enrollmentCard: {
+    gap: spacing.sm,
+    padding: spacing.lg,
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: 'rgba(43, 18, 32, 0.08)',
+    backgroundColor: '#FAF6F8',
+  },
+  enrollmentHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  enrollmentIconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.primarySofter,
+  },
+  enrollmentCopy: { flex: 1, gap: 2 },
+  enrollmentTitle: { color: colors.ink, fontFamily: fonts.bold, fontSize: 14 },
+  enrollmentDescription: {
+    color: colors.inkSoft,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  enrollmentBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.warningBg,
+  },
+  enrollmentBadgeAccepted: { backgroundColor: colors.successBg },
+  enrollmentBadgeRejected: { backgroundColor: colors.dangerBg },
+  enrollmentBadgeText: { color: colors.warning, fontFamily: fonts.bold, fontSize: 10 },
+  enrollmentBadgeTextAccepted: { color: colors.success },
+  enrollmentBadgeTextRejected: { color: colors.danger },
+  enrollmentSelect: {
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.neutralBorder,
+    backgroundColor: colors.surface,
+  },
+  enrollmentSelectPressed: { opacity: 0.8 },
+  enrollmentSelectText: {
+    flex: 1,
+    color: colors.ink,
+    fontFamily: fonts.semiBold,
+    fontSize: 14,
+  },
+  enrollmentSelectPlaceholder: {
+    color: colors.inkMuted,
+    fontFamily: fonts.regular,
+  },
+  enrollmentError: {
+    color: colors.danger,
+    fontFamily: fonts.regular,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  enrollmentSubmit: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: radius.pill,
+    backgroundColor: colors.primary,
+  },
+  enrollmentSubmitPressed: { backgroundColor: colors.primaryDark },
+  enrollmentSubmitDisabled: { opacity: 0.7 },
+  enrollmentSubmitText: {
+    color: colors.textOnPrimary,
+    fontFamily: fonts.bold,
+    fontSize: 13,
   },
 });

@@ -29,7 +29,7 @@ const FILTERS: { key: FilterKey; label: string }[] = [
 
 export default function AssistantReviewsScreen() {
   const { data: sessions } = useSessions();
-  const { data: reviews, error: reviewsError } = useReviews();
+  const reviews = useReviews();
   const [filter, setFilter] = useState<FilterKey>('all');
 
   const sessionById = useMemo(
@@ -101,15 +101,7 @@ export default function AssistantReviewsScreen() {
           })}
         </View>
 
-        {reviewsError ? (
-          <View style={styles.emptyCard}>
-            <View style={styles.emptyIcon}>
-              <Ionicons name="alert-circle-outline" size={26} color={colors.danger} />
-            </View>
-            <Text style={styles.emptyTitle}>Ulasan tidak dapat dimuat</Text>
-            <Text style={styles.emptyDescription}>{reviewsError}</Text>
-          </View>
-        ) : visibleReviews.length === 0 ? (
+        {visibleReviews.length === 0 ? (
           <View style={styles.emptyCard}>
             <View style={styles.emptyIcon}>
               <Ionicons name="chatbubble-ellipses-outline" size={26} color={colors.primary} />

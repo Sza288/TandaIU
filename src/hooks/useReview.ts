@@ -7,61 +7,48 @@ import { useSessions } from './useSessions';
 type ReviewSnapshot = {
   key: string | null;
   reviews: Review[];
-  error: string | null;
-};
-
-export type UseReviewsResult = {
-  data: Review[];
-  error: string | null;
 };
 
 /**
- * Berlangganan ulasan secara realtime. Asisten/Asprak menerima ulasan sesi
- * dalam cakupannya, praktikan hanya menerima ulasan miliknya sendiri.
+ * Berlangganan ulasan secara realtime. Asisten menerima seluruh ulasan,
+ * praktikan hanya menerima ulasan miliknya sendiri (sesuai security rules).
  */
-export function useReviews(): UseReviewsResult {
+export function useReviews(): Review[] {
   const session = useAuthSession();
   const profile = session?.status === 'authenticated' ? session.profile : null;
   const uid = profile?.uid ?? null;
   const role = profile?.role ?? null;
-  const isReviewer = role === 'asisten' || role === 'asprak';
   const assistantSessions = useSessions();
-  const sessionKey = isReviewer
+  const sessionKey = role === 'asisten'
     ? assistantSessions.data.map((item) => item.id).join('|')
     : '';
   const sessionIds = useMemo(
-    () => (isReviewer ? (sessionKey ? sessionKey.split('|') : []) : undefined),
-    [isReviewer, sessionKey],
+    () => role === 'asisten' ? (sessionKey ? sessionKey.split('|') : []) : undefined,
+    [role, sessionKey],
   );
   const key = uid && role ? `${role}:${uid}` : null;
-  const [snapshot, setSnapshot] = useState<ReviewSnapshot>({
-    key: null,
-    reviews: [],
-    error: null,
-  });
+  const [snapshot, setSnapshot] = useState<ReviewSnapshot>({ key: null, reviews: [] });
 
   useEffect(() => {
     if (!key || !uid || !role) return;
 
-    const scope = isReviewer ? { sessionIds: sessionIds ?? [] } : { studentId: uid };
+    const scope = role === 'asisten' ? { sessionIds: sessionIds ?? [] } : { studentId: uid };
     return subscribeReviews(
       scope,
-      (next) => setSnapshot({ key, reviews: next, error: null }),
+      (next) => setSnapshot({ key, reviews: next }),
       (message) => {
         console.warn('[review] Gagal memuat ulasan:', message);
-        setSnapshot({ key, reviews: [], error: message });
+        setSnapshot({ key, reviews: [] });
       },
     );
-  }, [isReviewer, key, role, uid, sessionIds]);
+  }, [key, role, uid, sessionIds]);
 
-  return snapshot.key === key
-    ? { data: snapshot.reviews, error: snapshot.error }
-    : { data: [], error: null };
+  return snapshot.key === key ? snapshot.reviews : [];
 }
 
 /** Memantau ulasan milik praktikan aktif untuk satu sesi. */
 export function useReview(sessionId: string | null): Review | undefined {
-  const { data: reviews } = useReviews();
+  const reviews = useReviews();
   if (!sessionId) return undefined;
   return reviews.find((review) => review.sessionId === sessionId);
 }

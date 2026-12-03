@@ -4,6 +4,7 @@ import { useAuthSession } from "../features/auth/AuthSessionContext";
 import { db } from "../lib/firebase";
 import { useAsprakAccess } from "./useAsprakAccess";
 import { COLLECTIONS, type ScheduleDoc } from "../types/praktikum";
+import { compareByRecentFirst, markRecentlyCreated } from "../utils/recentOrder";
 
 export type SchedulesFilter = {
   classId?: string;
@@ -158,9 +159,21 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
     }
 
     const current = new Map<string, ScheduleDoc>();
+    const initialized = new WeakSet<object>();
     const unsubscribers = queries.map((scheduleQuery) => onSnapshot(
       scheduleQuery,
       (snapshot) => {
+        const isInitial = !initialized.has(scheduleQuery);
+        initialized.add(scheduleQuery);
+        if (typeof snapshot.docChanges === 'function') {
+          snapshot.docChanges().forEach((change) => {
+            if (change.type === 'removed') {
+              current.delete(change.doc.id);
+            } else if (!isInitial && change.type === 'added') {
+              markRecentlyCreated('schedules', change.doc.id);
+            }
+          });
+        }
         snapshot.docs.forEach((document) => {
           current.set(document.id, {
             id: document.id,
@@ -170,7 +183,13 @@ export function useSchedules(filter?: SchedulesFilter): UseSchedulesResult {
         const nextData = [...current.values()]
           .filter((item) => !classId || item.classId === classId)
           .filter((item) => !asprakUid || !asprakScheduleIds.length
-            || asprakScheduleIds.includes(item.id));
+            || asprakScheduleIds.includes(item.id))
+          .sort((a, b) => compareByRecentFirst(
+            'schedules',
+            a,
+            b,
+            (left, right) => left.dayOfWeek - right.dayOfWeek || left.startTime.localeCompare(right.startTime),
+          ));
         setData(nextData);
         setErrorState(null);
         setResolvedKey(filterKey);

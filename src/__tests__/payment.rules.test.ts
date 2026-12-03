@@ -155,8 +155,6 @@ async function seedPaymentRulesFixture(): Promise<void> {
       studentId: 'praktikan-1',
       studentName: 'Praktikan Satu',
       reason: 'Sakit demam sejak pagi',
-      sentiment: 'netral',
-      sentimentSource: 'fallback',
       status: 'pending',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
@@ -165,8 +163,6 @@ async function seedPaymentRulesFixture(): Promise<void> {
       studentId: 'praktikan-2',
       studentName: 'Praktikan Dua',
       reason: 'Acara keluarga mendadak',
-      sentiment: 'netral',
-      sentimentSource: 'fallback',
       status: 'pending',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
