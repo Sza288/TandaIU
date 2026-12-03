@@ -38,7 +38,7 @@ import {
 import { colors, fonts, radius, spacing } from '../../theme';
 import type { PracticumSession } from '../../types';
 import { parseAttendanceLink } from '../../utils/attendanceLink';
-import { parseAttendanceQrPayload } from '../../utils/attendanceQr';
+import { parseAttendanceQrLink, parseAttendanceQrPayload } from '../../utils/attendanceQr';
 import { formatDateLong, formatTime, formatTimeRange } from '../../utils/format';
 import { acquireDeviceLocation } from '../../utils/location';
 import { getEffectiveSessionStatus, isSessionEnded } from '../../utils/session';
@@ -339,7 +339,10 @@ export default function PraktikanAttendanceScreen() {
       return;
     }
 
-    if (!parseAttendanceQrPayload(data)) {
+    const parsedQrLink = parseAttendanceQrLink(data);
+    const effectiveQrPayload = parsedQrLink ? parsedQrLink.qrPayload : data;
+
+    if (!parsedQrLink && !parseAttendanceQrPayload(data)) {
       setQrStatus('Format QR tidak dikenali');
       setFeedback({
         tone: 'error',
@@ -357,21 +360,32 @@ export default function PraktikanAttendanceScreen() {
       return;
     }
 
+    const candidateSessions = parsedQrLink
+      ? openUnattendedSessions.filter((item) => item.id === parsedQrLink.sessionId)
+      : openUnattendedSessions;
+
     setQrBusy(true);
     setQrStatus('Memvalidasi QR dengan server...');
 
     let matchedSession: PracticumSession | null = null;
     let lastValidationReason = 'QR tidak cocok dengan sesi terbuka.';
 
-    for (const candidate of openUnattendedSessions) {
+    for (const candidate of candidateSessions) {
       try {
-        const validation = await validateAttendanceQr(candidate.id, data);
+        const validation = await validateAttendanceQr(candidate.id, effectiveQrPayload);
         if (validation.ok) {
           matchedSession = candidate;
           break;
         }
         lastValidationReason = validation.reason;
-      } catch {
+      } catch (error) {
+        console.warn('[attendance] Gagal memvalidasi QR presensi', {
+          sessionId: candidate.id,
+          code: typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : null,
+          message: error instanceof Error ? error.message : String(error),
+        });
         setQrBusy(false);
         setQrStatus('Gagal menghubungi server');
         setFeedback({
@@ -400,7 +414,7 @@ export default function PraktikanAttendanceScreen() {
 
     setQrStatus('Menyimpan presensi...');
     try {
-      const qrResult = await submitQrAttendance(matchedSession.id, data, {
+      const qrResult = await submitQrAttendance(matchedSession.id, effectiveQrPayload, {
         latitude: location.latitude,
         longitude: location.longitude,
         accuracyMeters: location.accuracyMeters,
@@ -427,7 +441,14 @@ export default function PraktikanAttendanceScreen() {
           message: qrResult.reason ?? 'Presensi QR ditolak. Silakan coba lagi.',
         });
       }
-    } catch {
+    } catch (error) {
+      console.warn('[attendance] Gagal menyimpan presensi QR', {
+        sessionId: matchedSession.id,
+        code: typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code)
+          : null,
+        message: error instanceof Error ? error.message : String(error),
+      });
       setQrBusy(false);
       setQrStatus('Gagal menyimpan presensi');
       setFeedback({

@@ -4,6 +4,7 @@ import {
   clearJwksCacheForTests,
   verifyFirebaseIdToken,
 } from '../src/auth/firebaseJwt.js';
+import { assignmentAllowsSession } from '../src/domain/access.js';
 import {
   assertSafeEnvironment,
   type WorkerEnv,
@@ -1362,5 +1363,49 @@ describe('Cloudflare Worker full payment flow, webhook, notifications, and secur
     assert.equal(db.read('attendances/s-closed-legacy_u-fajar')?.lateStatus, 'terlambat');
     assert.equal(db.read('attendances/s-closed-legacy_u-fajar')?.lateMinutes, 7);
     assert.equal(db.read('attendances/s-closed-legacy_u-fajar')?.graceDeadlineAt, '2026-10-20T03:10:00.000Z');
+  });
+
+  it('assignmentAllowsSession evaluates classIds OR scheduleIds consistently with firestore.rules', () => {
+    const session = { classId: 'class-a', scheduleId: 'sched-1' };
+
+    // 1. classIds saja
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: ['class-a'], scheduleIds: [] }, session),
+      true,
+    );
+
+    // 2. scheduleIds saja
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: [], scheduleIds: ['sched-1'] }, session),
+      true,
+    );
+
+    // 3. keduanya cocok (atau salah satu cocok meski yang lain berbeda)
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: ['class-a'], scheduleIds: ['sched-1'] }, session),
+      true,
+    );
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: ['class-a'], scheduleIds: ['sched-other'] }, session),
+      true,
+    );
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: ['class-other'], scheduleIds: ['sched-1'] }, session),
+      true,
+    );
+
+    // 4. tidak ada yang cocok / nonaktif
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: ['class-other'], scheduleIds: ['sched-other'] }, session),
+      false,
+    );
+    assert.equal(
+      assignmentAllowsSession({ active: true, classIds: [], scheduleIds: [] }, session),
+      false,
+    );
+    assert.equal(
+      assignmentAllowsSession({ active: false, classIds: ['class-a'], scheduleIds: ['sched-1'] }, session),
+      false,
+    );
   });
 });

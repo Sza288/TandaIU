@@ -7,13 +7,24 @@ import { useSessions } from './useSessions';
 type PermitSnapshot = {
   key: string | null;
   permits: Permit[];
+  error: string | null;
+};
+
+export type UsePermitsResult = {
+  data: Permit[];
+  error: string | null;
+};
+
+export type UsePermitResult = {
+  data: Permit | undefined;
+  error: string | null;
 };
 
 /**
- * Berlangganan izin secara realtime. Asisten menerima seluruh izin,
- * praktikan hanya menerima izin miliknya sendiri (sesuai security rules).
+ * Berlangganan izin secara realtime. Asisten/Asprak menerima izin sesi dalam
+ * cakupannya, praktikan hanya menerima izin miliknya sendiri (sesuai rules).
  */
-export function usePermits(): Permit[] {
+export function usePermits(): UsePermitsResult {
   const session = useAuthSession();
   const profile = session?.status === 'authenticated' ? session.profile : null;
   const uid = profile?.uid ?? null;
@@ -28,7 +39,11 @@ export function usePermits(): Permit[] {
     [isReviewer, sessionKey],
   );
   const key = uid && role ? `${role}:${uid}` : null;
-  const [snapshot, setSnapshot] = useState<PermitSnapshot>({ key: null, permits: [] });
+  const [snapshot, setSnapshot] = useState<PermitSnapshot>({
+    key: null,
+    permits: [],
+    error: null,
+  });
 
   useEffect(() => {
     if (!key || !uid || !role) return;
@@ -36,20 +51,22 @@ export function usePermits(): Permit[] {
     const scope = isReviewer ? { sessionIds: sessionIds ?? [] } : { studentId: uid };
     return subscribePermits(
       scope,
-      (next) => setSnapshot({ key, permits: next }),
+      (next) => setSnapshot({ key, permits: next, error: null }),
       (message) => {
         console.warn('[permit] Gagal memuat izin:', message);
-        setSnapshot({ key, permits: [] });
+        setSnapshot({ key, permits: [], error: message });
       },
     );
   }, [isReviewer, key, role, uid, sessionIds]);
 
-  return snapshot.key === key ? snapshot.permits : [];
+  return snapshot.key === key
+    ? { data: snapshot.permits, error: snapshot.error }
+    : { data: [], error: null };
 }
 
 /** Memantau satu pengajuan izin berdasarkan id. */
-export function usePermit(permitId: string | null): Permit | undefined {
-  const permits = usePermits();
-  if (!permitId) return undefined;
-  return permits.find((permit) => permit.id === permitId);
+export function usePermit(permitId: string | null): UsePermitResult {
+  const { data: permits, error } = usePermits();
+  if (!permitId) return { data: undefined, error };
+  return { data: permits.find((permit) => permit.id === permitId), error };
 }

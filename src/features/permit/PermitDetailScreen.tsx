@@ -10,7 +10,7 @@ import { PermitStatusBadge } from './PermitBadges';
 export default function PermitDetailScreen() {
   const params = useLocalSearchParams<{ permitId?: string | string[] }>();
   const permitId = Array.isArray(params.permitId) ? params.permitId[0] : params.permitId;
-  const permit = usePermit(permitId ?? null);
+  const { data: permit, error: permitError } = usePermit(permitId ?? null);
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
@@ -20,7 +20,11 @@ export default function PermitDetailScreen() {
         fallbackHref="/praktikan/permit"
       />
       <ScrollView contentContainerStyle={styles.content}>
-        {!permit ? (
+        {permitError ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyText}>{permitError}</Text>
+          </View>
+        ) : !permit ? (
           <View style={styles.empty}>
             <Text style={styles.emptyText}>Pengajuan izin tidak ditemukan atau masih dimuat.</Text>
           </View>

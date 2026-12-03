@@ -53,7 +53,14 @@ export default function PractikanQrCheckinScreen() {
         setMessage(`Presensi ${session?.practicumName ?? 'praktikum'} berhasil dicatat${distance}.`);
         setSuccess(true); setDone(true);
         setTimeout(() => router.replace({ pathname: '/praktikan', params: { attendanceFeedback: `Presensi ${session?.practicumName ?? 'praktikum'} berhasil dicatat${distance}.` } } as Href), 1300);
-      } catch {
+      } catch (error) {
+        console.warn('[qr-checkin] Gagal memproses presensi QR', {
+          sessionId,
+          code: typeof error === 'object' && error !== null && 'code' in error
+            ? String((error as { code?: unknown }).code)
+            : null,
+          message: error instanceof Error ? error.message : String(error),
+        });
         setMessage('Layanan presensi tidak merespons. Periksa koneksi lalu coba lagi.'); setDone(true);
       }
     };
